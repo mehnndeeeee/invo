@@ -2,32 +2,17 @@
 
 @media print {
   @page {
-    size: letter portrait;
-    margin: 0;
-  }
-
-  * {
+    size: letter;
+    margin: 0 !important;
   }
 
   html,
   body {
-    width: 8.5in !important;
-    height: auto !important;
     margin: 0 !important;
     padding: 0 !important;
     background: #ffffff !important;
-    overflow: visible !important;
-  }
-
-  body > div,
-  main {
-    display: block !important;
-    width: 100% !important;
-    height: auto !important;
-    padding: 0 !important;
-    margin: 0 !important;
-    overflow: visible !important;
-    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   .no-print {
@@ -35,20 +20,14 @@
   }
 
   #invoice-sheet {
-    width: 8.5in !important;
+    position: relative !important;
+    width: 100% !important;
+    max-width: 100% !important;
     min-height: 11in !important;
-    max-width: none !important;
     margin: 0 !important;
-    padding: 0.6in !important;
+    padding: 0.45in !important;
     box-shadow: none !important;
     border-radius: 0 !important;
-    border: none !important;
-    page-break-after: avoid;
-    break-inside: avoid;
-  }
-
-  #invoice-sheet * {
-    box-shadow: none !important;
-    outline: none !important;
+    transform: none !important;
   }
 }
