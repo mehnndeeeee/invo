@@ -48,6 +48,28 @@ export function CanvaInvoiceSheet({
     updateField("labels", { ...labels, [key]: val });
   };
 
+  // Dynamically grow sheet height & width to fit any dragged element (+36px breathing room)
+  const dynamicBounds = data.freeElements.reduce(
+    (acc, el) => {
+      const estHeight =
+        el.type === "table" && el.tableData
+          ? Math.max(el.height, 44 + el.tableData.rows.length * 36)
+          : el.height;
+      return {
+        minHeight: Math.max(acc.minHeight, el.y + estHeight + 36),
+        minWidth: Math.max(acc.minWidth, el.x + el.width + 36),
+      };
+    },
+    { minHeight: 0, minWidth: 816 }
+  );
+
+  const sheetBoundsStyle: React.CSSProperties = {
+    fontFamily: data.globalFont,
+    fontSize: `${data.baseFontSize}px`,
+    minHeight: dynamicBounds.minHeight > 0 ? `${dynamicBounds.minHeight}px` : undefined,
+    minWidth: dynamicBounds.minWidth > 816 ? `${dynamicBounds.minWidth}px` : undefined,
+  };
+
   const selectTextBlock = (key: string) => {
     onSelectElementId(null);
     onSelectBlock(key);
@@ -95,7 +117,7 @@ export function CanvaInvoiceSheet({
   };
 
   // =========================================================================
-  // SIGNATURE TEMPLATE: "TSW" (Universal Excel Tables + Movable Containers)
+  // SIGNATURE TEMPLATE: "TSW"
   // =========================================================================
   if (data.template === "tsw") {
     const issueDateVal = data.metaFields?.[2]?.value || data.metaFields?.[0]?.value || "";
@@ -107,10 +129,7 @@ export function CanvaInvoiceSheet({
           onSelectBlock(null);
           onSelectElementId(null);
         }}
-        style={{
-          fontFamily: data.globalFont,
-          fontSize: `${data.baseFontSize}px`,
-        }}
+        style={sheetBoundsStyle}
         className="relative w-full max-w-[816px] bg-white shadow-2xl rounded-xs flex flex-row overflow-visible"
       >
         <div className="w-5 shrink-0" style={{ backgroundColor: data.accentColor }} />
@@ -792,10 +811,7 @@ export function CanvaInvoiceSheet({
         onSelectBlock(null);
         onSelectElementId(null);
       }}
-      style={{
-        fontFamily: data.globalFont,
-        fontSize: `${data.baseFontSize}px`,
-      }}
+      style={sheetBoundsStyle}
       className="relative w-full max-w-[816px] bg-white shadow-2xl rounded-xs p-12 flex flex-col space-y-6"
     >
       {(data.template === "executive" || data.template === "corporate") && (
