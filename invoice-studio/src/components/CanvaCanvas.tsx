@@ -48,7 +48,6 @@ export function CanvaInvoiceSheet({
     updateField("labels", { ...labels, [key]: val });
   };
 
-  // Dynamically grow sheet height & width to fit any dragged element (+36px breathing room)
   const dynamicBounds = data.freeElements.reduce(
     (acc, el) => {
       const estHeight =
@@ -130,7 +129,7 @@ export function CanvaInvoiceSheet({
           onSelectElementId(null);
         }}
         style={sheetBoundsStyle}
-        className="relative w-full max-w-[816px] bg-white shadow-2xl rounded-xs flex flex-row overflow-visible"
+        className="relative w-[816px] shrink-0 bg-white shadow-2xl rounded-xs flex flex-row overflow-visible"
       >
         <div className="w-5 shrink-0" style={{ backgroundColor: data.accentColor }} />
 
@@ -391,6 +390,8 @@ export function CanvaInvoiceSheet({
 
           {/* 1. UNIVERSAL EXCEL MAIN LINE ITEMS TABLE */}
           <UniversalSpreadsheetTable
+            data={data}
+            onSelectBlock={selectTextBlock}
             table={{
               columns: data.columns,
               rows: data.items,
@@ -465,6 +466,8 @@ export function CanvaInvoiceSheet({
                 onSelect={() => selectTextBlock("box_totals")}
               >
                 <UniversalSpreadsheetTable
+                  data={data}
+                  onSelectBlock={selectTextBlock}
                   table={data.totalsTable}
                   onChange={(nextTotals) => updateField("totalsTable", nextTotals)}
                   accentColor={data.accentColor}
@@ -490,6 +493,8 @@ export function CanvaInvoiceSheet({
             onChange={(patch) => updateFreeElement(el.id, patch)}
             onDelete={() => deleteFreeElement(el.id)}
             onDuplicate={() => duplicateFreeElement(el)}
+            data={data}
+            onSelectBlock={selectTextBlock}
             accentColor={data.accentColor}
             formatMoney={formatMoney}
           />
@@ -696,6 +701,8 @@ export function CanvaInvoiceSheet({
 
         {sectionId === "items_table" && (
           <UniversalSpreadsheetTable
+            data={data}
+            onSelectBlock={selectTextBlock}
             table={{
               columns: data.columns,
               rows: data.items,
@@ -788,6 +795,8 @@ export function CanvaInvoiceSheet({
                 onSelect={() => selectTextBlock("box_totals")}
               >
                 <UniversalSpreadsheetTable
+                  data={data}
+                  onSelectBlock={selectTextBlock}
                   table={data.totalsTable}
                   onChange={(nextTotals) => updateField("totalsTable", nextTotals)}
                   accentColor={data.accentColor}
@@ -812,7 +821,7 @@ export function CanvaInvoiceSheet({
         onSelectElementId(null);
       }}
       style={sheetBoundsStyle}
-      className="relative w-full max-w-[816px] bg-white shadow-2xl rounded-xs p-12 flex flex-col space-y-6"
+      className="relative w-[816px] shrink-0 bg-white shadow-2xl rounded-xs p-12 flex flex-col space-y-6"
     >
       {(data.template === "executive" || data.template === "corporate") && (
         <div
@@ -837,6 +846,8 @@ export function CanvaInvoiceSheet({
           onChange={(patch) => updateFreeElement(el.id, patch)}
           onDelete={() => deleteFreeElement(el.id)}
           onDuplicate={() => duplicateFreeElement(el)}
+          data={data}
+          onSelectBlock={selectTextBlock}
           accentColor={data.accentColor}
           formatMoney={formatMoney}
         />

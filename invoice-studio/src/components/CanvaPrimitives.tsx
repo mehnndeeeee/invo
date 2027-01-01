@@ -5,7 +5,6 @@ import { Trash2, Copy, Move, FunctionSquare, GripHorizontal } from "lucide-react
 import { InvoiceData, CanvasElement } from "@/lib/invoice-engine";
 import { UniversalSpreadsheetTable } from "./SpreadsheetTable";
 
-// Measures active CSS scale on mobile/iPad so fingertip drag tracks 1:1
 function getCanvasScale(el: HTMLElement | null): number {
   const sheet = el?.closest("#invoice-sheet") as HTMLElement | null;
   if (!sheet || !sheet.offsetWidth) return 1;
@@ -100,9 +99,12 @@ export function MovableContainer({
 }
 
 /* ========================================================================= */
-/* 2. GOOGLE SHEETS / EXCEL LIVE FORMULA CELL                                */
+/* 2. GOOGLE SHEETS / EXCEL LIVE FORMULA + RICH-TEXT + FONT-STYLABLE CELL    */
 /* ========================================================================= */
 export function SpreadsheetCell({
+  blockKey,
+  data,
+  onSelectBlock,
   coord,
   rawValue,
   displayValue,
@@ -113,6 +115,9 @@ export function SpreadsheetCell({
   className = "",
   style,
 }: {
+  blockKey?: string;
+  data?: InvoiceData;
+  onSelectBlock?: (key: string) => void;
   coord: string;
   rawValue: string;
   displayValue: string | number;
@@ -124,87 +129,106 @@ export function SpreadsheetCell({
   style?: React.CSSProperties;
 }) {
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(rawValue);
-
-  useEffect(() => {
-    if (!editing) setDraft(rawValue);
-  }, [rawValue, editing]);
-
-  const commit = () => {
-    setEditing(false);
-    if (draft !== rawValue) {
-      onCommit(draft);
-    }
-  };
+  const cellRef = useRef<HTMLDivElement>(null);
 
   const isFormula = rawValue.trim().startsWith("=");
   const isError = displayValue === "#ERR";
+  const override = blockKey && data?.textStyles?.[blockKey] ? data.textStyles[blockKey] : {};
 
-  if (editing) {
-    return (
-      <div className="relative w-full" onClick={(e) => e.stopPropagation()}>
-        <div className="no-print -top-6 left-0 absolute bg-slate-900 text-white text-[10px] font-mono px-2 py-0.5 rounded shadow z-50 flex items-center gap-1">
-          <FunctionSquare className="w-3 h-3 text-emerald-400" />
-          <span>{coord}</span>
-        </div>
-        <input
-          autoFocus
-          type="text"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              commit();
-            } else if (e.key === "Escape") {
-              setDraft(rawValue);
-              setEditing(false);
-            }
-          }}
-          placeholder="Value or =C1*D1"
-          className={`w-full bg-blue-50 text-slate-900 outline-none ring-2 ring-blue-500 rounded px-1.5 py-1 font-mono text-xs ${
-            align === "right"
-              ? "text-right"
-              : align === "center"
-              ? "text-center"
-              : "text-left"
-          }`}
-        />
-      </div>
-    );
-  }
+  const formattedDisplay =
+    typeof displayValue === "number"
+      ? isCurrency
+        ? formatMoney(displayValue)
+        : String(displayValue)
+      : String(displayValue ?? "");
 
-  let rendered: React.ReactNode = displayValue;
-  if (typeof displayValue === "number") {
-    rendered = isCurrency ? formatMoney(displayValue) : String(displayValue);
-  } else if (typeof displayValue === "string" && displayValue.includes("<")) {
-    rendered = <span dangerouslySetInnerHTML={{ __html: displayValue }} />;
-  }
+  useEffect(() => {
+    if (!cellRef.current) return;
+    if (editing) {
+      if (cellRef.current.innerHTML !== rawValue) {
+        cellRef.current.innerHTML = rawValue;
+      }
+      cellRef.current.focus();
+    } else {
+      if (cellRef.current.innerHTML !== formattedDisplay) {
+        cellRef.current.innerHTML = formattedDisplay;
+      }
+    }
+  }, [editing, rawValue, formattedDisplay]);
+
+  const commit = () => {
+    if (!cellRef.current) return;
+    const textContent = (cellRef.current.textContent || "").trim();
+    const nextVal = textContent.startsWith("=") ? textContent : cellRef.current.innerHTML;
+    setEditing(false);
+    if (nextVal !== rawValue) {
+      onCommit(nextVal);
+    }
+  };
+
+  const mergedStyle: React.CSSProperties = {
+    ...style,
+    ...(override.fontFamily ? { fontFamily: override.fontFamily } : {}),
+    ...(override.fontSize ? { fontSize: `${override.fontSize}px` } : {}),
+    ...(override.color ? { color: override.color } : {}),
+  };
 
   return (
     <div
+      className="relative w-full group/cell"
       onClick={(e) => {
         e.stopPropagation();
-        setEditing(true);
+        if (blockKey && onSelectBlock) onSelectBlock(blockKey);
+        if (!editing) setEditing(true);
       }}
-      title={`${coord}: ${rawValue || "Empty"} (Tap to edit or enter =formula)`}
-      style={style}
-      className={`cursor-text min-h-[22px] rounded px-1 -mx-1 hover:bg-blue-50/70 hover:ring-1 hover:ring-blue-400 transition-colors relative group/cell ${
-        align === "right"
-          ? "text-right"
-          : align === "center"
-          ? "text-center"
-          : "text-left"
-      } ${isError ? "text-red-600 font-bold bg-red-50" : ""} ${className}`}
+      title={`${coord}: ${rawValue.replace(/<[^>]*>/g, "") || "Empty"} (Click to edit text, font, or =formula)`}
     >
-      {isFormula && (
+      {editing && (
+        <div className="no-print -top-6 left-0 absolute bg-slate-900 text-white text-[10px] font-mono px-2 py-0.5 rounded shadow z-50 flex items-center gap-1 pointer-events-none">
+          <FunctionSquare className="w-3 h-3 text-emerald-400" />
+          <span>{coord}</span>
+        </div>
+      )}
+
+      {!editing && isFormula && (
         <span
-          className="no-print absolute top-0.5 right-0.5 w-1.5 h-1.5 bg-emerald-500 rounded-full opacity-75"
+          className="no-print absolute top-0.5 right-0.5 w-1.5 h-1.5 bg-emerald-500 rounded-full opacity-75 pointer-events-none"
           title={`Formula: ${rawValue}`}
         />
       )}
-      {rendered || <span className="opacity-25 italic text-[11px]">—</span>}
+
+      <div
+        ref={cellRef}
+        contentEditable
+        suppressContentEditableWarning
+        data-placeholder="—"
+        onFocus={() => {
+          if (blockKey && onSelectBlock) onSelectBlock(blockKey);
+          setEditing(true);
+        }}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            cellRef.current?.blur();
+          } else if (e.key === "Escape") {
+            if (cellRef.current) cellRef.current.innerHTML = rawValue;
+            setEditing(false);
+          }
+        }}
+        style={mergedStyle}
+        className={`outline-none min-h-[22px] rounded px-1 -mx-1 transition-colors empty:before:content-[attr(data-placeholder)] empty:before:opacity-25 empty:before:italic ${
+          editing
+            ? "ring-2 ring-blue-500 bg-blue-50/60 text-slate-900 cursor-text"
+            : "cursor-text hover:bg-blue-50/70 hover:ring-1 hover:ring-blue-400"
+        } ${
+          align === "right"
+            ? "text-right"
+            : align === "center"
+            ? "text-center"
+            : "text-left"
+        } ${isError ? "text-red-600 font-bold bg-red-50" : ""} ${className}`}
+      />
     </div>
   );
 }
@@ -538,6 +562,8 @@ export function FreeCanvasElement({
   onChange,
   onDelete,
   onDuplicate,
+  data,
+  onSelectBlock,
   accentColor = "#0c3b75",
   formatMoney = (n: number) => `$${n.toFixed(2)}`,
 }: {
@@ -547,6 +573,8 @@ export function FreeCanvasElement({
   onChange: (patch: Partial<CanvasElement>) => void;
   onDelete: () => void;
   onDuplicate: () => void;
+  data?: InvoiceData;
+  onSelectBlock?: (key: string) => void;
   accentColor?: string;
   formatMoney?: (n: number) => string;
 }) {
@@ -656,7 +684,6 @@ export function FreeCanvasElement({
         el.type === "table" ? "" : editingText ? "cursor-text touch-none" : "cursor-move touch-none"
       } ${selected ? "ring-2 ring-blue-600" : "hover:ring-1 hover:ring-blue-400/80"}`}
     >
-      {/* Persistent Touch Action Pill Bar Whenever Selected */}
       {selected && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
@@ -719,6 +746,8 @@ export function FreeCanvasElement({
       {el.type === "table" && el.tableData && (
         <div className="w-full">
           <UniversalSpreadsheetTable
+            data={data}
+            onSelectBlock={onSelectBlock}
             table={el.tableData}
             onChange={(nextTable) => onChange({ tableData: nextTable })}
             accentColor={accentColor}

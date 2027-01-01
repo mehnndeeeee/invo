@@ -461,19 +461,67 @@ export default function IndustrialInvoiceStudio() {
     setExportModalOpen(true);
   };
 
-  const confirmExportPDF = () => {
+    const confirmExportPDF = async () => {
     setExportModalOpen(false);
     const cleanName = exportFileName.replace(/\.pdf$/i, "").trim() || "Invoice";
-    const originalTitle = document.title;
-    document.title = cleanName;
+    const sheet = document.getElementById("invoice-sheet");
+    if (!sheet) return;
 
-    requestAnimationFrame(() => {
-      setTimeout(() => {
-        window.print();
-        document.title = originalTitle;
-      }, 80);
-    });
+    notify("Generating crisp 1-page PDF...");
+
+    try {
+      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+        import("html2canvas-pro"),
+        import("jspdf"),
+      ]);
+
+
+      const width = sheet.offsetWidth || 816;
+      const height = sheet.offsetHeight || 1056;
+
+      const canvas = await html2canvas(sheet, {
+        scale: 3,
+        useCORS: true,
+        backgroundColor: "#ffffff",
+        width,
+        height,
+        windowWidth: 1280,
+        onclone: (clonedDoc) => {
+          clonedDoc.querySelectorAll(".no-print").forEach((el) => el.remove());
+          const clonedSheet = clonedDoc.getElementById("invoice-sheet");
+          if (clonedSheet) {
+            clonedSheet.style.transform = "none";
+            clonedSheet.style.boxShadow = "none";
+            clonedSheet.style.margin = "0";
+            clonedSheet.style.width = `${width}px`;
+            clonedSheet.style.maxWidth = `${width}px`;
+          }
+          const scaleParent = clonedSheet?.parentElement;
+          if (scaleParent) {
+            scaleParent.style.transform = "none";
+            scaleParent.style.width = `${width}px`;
+          }
+        },
+      });
+
+      const imgData = canvas.toDataURL("image/png");
+      const pdf = new jsPDF({
+        orientation: width > height ? "landscape" : "portrait",
+        unit: "px",
+        format: [width, height],
+        compress: true,
+      });
+
+      pdf.addImage(imgData, "PNG", 0, 0, width, height, undefined, "FAST");
+      pdf.save(`${cleanName}.pdf`);
+      notify(`Downloaded ${cleanName}.pdf`);
+    } catch (err) {
+      console.error(err);
+      notify("PDF export failed — please try again");
+    }
   };
+
+
 
   const saveToVault = () => {
     const entry = { ...data, id: crypto.randomUUID() };

@@ -3,6 +3,7 @@
 import React from "react";
 import { Plus, Trash2, ArrowUp, ArrowDown, X, PaintBucket } from "lucide-react";
 import {
+  InvoiceData,
   UniversalTableData,
   LineItem,
   colIndexToLetter,
@@ -11,6 +12,8 @@ import {
 import { SpreadsheetCell } from "./CanvaPrimitives";
 
 export function UniversalSpreadsheetTable({
+  data,
+  onSelectBlock,
   table,
   onChange,
   accentColor,
@@ -20,6 +23,8 @@ export function UniversalSpreadsheetTable({
   headerStyle = "solid",
   allowRowHighlight = false,
 }: {
+  data?: InvoiceData;
+  onSelectBlock?: (key: string) => void;
   table: UniversalTableData;
   onChange: (nextTable: UniversalTableData) => void;
   accentColor: string;
@@ -146,14 +151,19 @@ export function UniversalSpreadsheetTable({
             <tr>
               {table.columns.map((col, cIdx) => {
                 const colLetter = colIndexToLetter(cIdx);
+                const hdrKey = `col-${col.id}`;
+                const hdrStyle = data?.textStyles?.[hdrKey] || {};
                 return (
                   <th
                     key={col.id}
+                    onClick={() => onSelectBlock?.(hdrKey)}
                     style={{
                       width: col.width,
                       backgroundColor: headerStyle === "solid" ? accentColor : undefined,
                       borderColor: headerStyle === "underline" ? accentColor : undefined,
-                      color: headerStyle === "solid" ? "#ffffff" : accentColor,
+                      color: hdrStyle.color || (headerStyle === "solid" ? "#ffffff" : accentColor),
+                      ...(hdrStyle.fontFamily ? { fontFamily: hdrStyle.fontFamily } : {}),
+                      ...(hdrStyle.fontSize ? { fontSize: `${hdrStyle.fontSize}px` } : {}),
                     }}
                     className={`group/col relative ${padClass} font-bold ${
                       headerStyle === "underline" ? "border-b-2" : ""
@@ -171,7 +181,10 @@ export function UniversalSpreadsheetTable({
                         {!col.isRowIndex && (
                           <button
                             type="button"
-                            onClick={() => toggleColumnCurrency(col.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleColumnCurrency(col.id);
+                            }}
                             title="Toggle currency formatting ($)"
                             className={`px-1 rounded ${
                               col.isCurrency ? "bg-emerald-600 text-white" : "text-slate-300"
@@ -183,7 +196,10 @@ export function UniversalSpreadsheetTable({
                         {table.columns.length > 1 && !col.isRowIndex && (
                           <button
                             type="button"
-                            onClick={() => removeColumn(col.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeColumn(col.id);
+                            }}
                             title={`Delete column ${colLetter}`}
                             className="text-red-400 hover:text-red-200"
                           >
@@ -196,13 +212,13 @@ export function UniversalSpreadsheetTable({
                     <div
                       contentEditable
                       suppressContentEditableWarning
+                      onFocus={() => onSelectBlock?.(hdrKey)}
                       onBlur={(e) =>
-                        updateColumnLabel(col.id, e.currentTarget.textContent || col.label)
+                        updateColumnLabel(col.id, e.currentTarget.innerHTML || col.label)
                       }
+                      dangerouslySetInnerHTML={{ __html: col.label }}
                       className="outline-none"
-                    >
-                      {col.label}
-                    </div>
+                    />
                   </th>
                 );
               })}
@@ -234,6 +250,7 @@ export function UniversalSpreadsheetTable({
                   const coord = `${colIndexToLetter(cIdx)}${rIdx + 1}`;
                   const rawVal = row.cells?.[col.id] ?? "";
                   const dispVal = displayGrid[row.id]?.[col.id] ?? rawVal;
+                  const cellKey = `cell-${row.id}-${col.id}`;
 
                   if (col.isRowIndex) {
                     return (
@@ -266,6 +283,9 @@ export function UniversalSpreadsheetTable({
                       }`}
                     >
                       <SpreadsheetCell
+                        blockKey={cellKey}
+                        data={data}
+                        onSelectBlock={onSelectBlock}
                         coord={coord}
                         rawValue={rawVal}
                         displayValue={dispVal}
