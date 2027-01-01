@@ -1,4 +1,5 @@
 export type TemplateType =
+  | "tsw"
   | "executive"
   | "corporate"
   | "swiss"
@@ -92,11 +93,13 @@ export interface InvoiceData {
   freeElements: CanvasElement[];
   companyName: string;
   companyTagline: string;
+  companySpecialty: string;
   companyAddress: string;
   companyEmail: string;
   companyPhone: string;
   companyWebsite: string;
   hstNumber: string;
+  poNumber: string;
   clientName: string;
   clientAddress: string;
   metaFields: MetaFieldItem[];
@@ -113,43 +116,56 @@ export interface InvoiceData {
 export const DEFAULT_LABELS: Record<string, string> = {
   docTitle: "INVOICE",
   billToTitle: "BILLED TO",
-  colSr: "#",
-  colDesc: "DESCRIPTION",
-  colQty: "QTY",
+  poLabel: "PO#",
+  dateLabel: "Date :",
+  hstTitleLabel: "HST#",
+  companyFieldLabel: "Company:",
+  customerFieldLabel: "Customer Name:",
+  emailFieldLabel: "Email:",
+  websiteFieldLabel: "Website:",
+  colSr: "SR#",
+  colDesc: "ITEM DESCRIPTION",
+  colQty: "QTY.",
   colRate: "UNIT PRICE",
-  colTotal: "AMOUNT",
-  subtotalLabel: "Subtotal",
-  grandTotalLabel: "Total",
-  balanceDueLabel: "Balance Due",
-  paymentHeading: "Payment Instructions",
+  colTotal: "TOTAL",
+  subtotalLabel: "Sub total",
+  grandTotalLabel: "TOTAL:",
+  balanceDueLabel: "REMAINING BALANCE :",
+  paymentHeading: "Payment terms:",
   notesHeading: "Terms & Notes",
+  thankYouFooter:
+    "Thanks for your business. Looking forward to building a long-term partnership.",
 };
 
 export const DEFAULT_DATA: InvoiceData = {
   id: "default-1",
-  template: "executive",
+  template: "tsw",
   globalFont: "var(--font-inter), sans-serif",
   baseFontSize: 13,
-  accentColor: "#0f294a",
+  accentColor: "#0c3b75",
   currency: "CAD",
   logo: "",
-  logoWidth: 120,
+  logoWidth: 112,
   logoHeight: 54,
   sectionOrder: ["header", "meta_client", "items_table", "totals_terms"],
   textStyles: {
-    docTitle: { fontFamily: "var(--font-jakarta), sans-serif", fontSize: 34, letterSpacing: 6 },
-    companyName: { fontFamily: "var(--font-jakarta), sans-serif", fontSize: 20 },
+    docTitle: { fontFamily: "var(--font-jakarta), sans-serif", fontSize: 34, letterSpacing: 2 },
+    companyName: { fontFamily: "var(--font-jakarta), sans-serif", fontSize: 21 },
   },
   freeElements: [],
   companyName: "Toronto Sportswear Inc.",
-  companyTagline: "Custom Team Apparel, Activewear & Corporate Branding",
+  companyTagline:
+    "BUSINESS AND TEAM BRANDING SOLUTIONS<br><i>Delivering uniforms and apparel on budget and on time</i><br>| <b>Name of Trust</b> |",
+  companySpecialty:
+    "MANUFACTURERS & SUPPLIER OF SPORTS WEARS, ACTIVEWEARS, STREETWEARS, FASHION WEARS & WORKWEAR",
   companyAddress: "1200 Bay Street, Suite 400 • Toronto, ON M5R 2A5",
-  companyEmail: "billing@torontosportswear.ca",
+  companyEmail: "email@gmail.com",
   companyPhone: "(416) 555-0194",
   companyWebsite: "www.torontosportswear.ca",
   hstNumber: "12345 6789 RT0001",
+  poNumber: "PO-10492",
   clientName: "Maple Leaf Athletics",
-  clientAddress: "450 Industrial Pkwy<br>Pickering, ON L1V 1B5",
+  clientAddress: "Jordan Vance • 450 Industrial Pkwy, Pickering, ON",
   metaFields: [
     { id: "m1", label: "Invoice #", value: "INV-00128" },
     { id: "m2", label: "PO #", value: "PO-10492" },
@@ -162,21 +178,21 @@ export const DEFAULT_DATA: InvoiceData = {
   items: [
     {
       id: "1",
-      description: "<b>Custom Sublimated Team Jerseys</b> — Home & Away Pro Kit",
+      description: "Custom Sublimated Team Jerseys (Home & Away Pro Kit)",
       qty: 25,
       rate: 48,
       taxable: true,
     },
     {
       id: "2",
-      description: "<b>Embroidered Coaching Quarter-Zips</b> — Performance Fleece",
+      description: "Embroidered Coaching Quarter-Zip Pullovers",
       qty: 10,
       rate: 55,
       taxable: true,
     },
     {
       id: "3",
-      description: "<b>Custom Screen-Printed Warmup Hoodies</b> — Heavyweight Cotton",
+      description: "Custom Screen-Printed Warmup Hoodies",
       qty: 20,
       rate: 42,
       taxable: true,
@@ -185,18 +201,17 @@ export const DEFAULT_DATA: InvoiceData = {
   summaryRows: [
     {
       id: "sr-adv",
-      label: "Advance Paid (50% Deposit)",
-      mode: "formula",
+      label: "TOTAL ADVANCE PAID:",
+      mode: "fixed",
       value: 0,
-      formula: "=-TOTAL * 0.5",
+      formula: "=0",
       applyBeforeTax: false,
       bold: true,
     },
   ],
   paymentDetails:
-    "<b>Terms:</b> 50% advance deposit, 50% prior to dispatch.<br><b>Interac e-Transfer:</b> billing@torontosportswear.ca<br>Production photos & tracking provided prior to final balance.",
-  notes:
-    "Thank you for your business! We look forward to a long-term partnership.",
+    "<b>50% in advance and 50% before Shipping</b><br><b>PLEASE E-TRANSFER TO: email@gmail.com</b><br><b>Photos and videos will be shared before final payment.</b>",
+  notes: "Thank you for your business!",
   labels: DEFAULT_LABELS,
 };
 

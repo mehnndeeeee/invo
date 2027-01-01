@@ -16,7 +16,6 @@ import {
   Calculator,
   Coins,
   FolderOpen,
-  Copy,
   Download,
   Type,
   ArrowUp,
@@ -28,6 +27,8 @@ import {
   ImagePlus,
   Square,
   Minus,
+  Eye,
+  Pencil,
 } from "lucide-react";
 import {
   TemplateType,
@@ -50,6 +51,7 @@ export default function IndustrialInvoiceStudio() {
   const [activeTab, setActiveTab] = useState<"design" | "elements" | "calc" | "vault">("design");
   const [selectedBlock, setSelectedBlock] = useState<string | null>(null);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState(false);
   const [toolbarPos, setToolbarPos] = useState<{ top: number; left: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -60,9 +62,9 @@ export default function IndustrialInvoiceStudio() {
 
   useEffect(() => {
     try {
-      const current = localStorage.getItem("invoice_studio_canva_v1");
+      const current = localStorage.getItem("invoice_studio_tsw_v1");
       if (current) setData({ ...DEFAULT_DATA, ...JSON.parse(current) });
-      const vault = localStorage.getItem("invoice_studio_vault_canva_v1");
+      const vault = localStorage.getItem("invoice_studio_vault_tsw_v1");
       if (vault) setSavedVault(JSON.parse(vault));
     } catch {}
     setLoaded(true);
@@ -70,13 +72,17 @@ export default function IndustrialInvoiceStudio() {
 
   useEffect(() => {
     if (loaded) {
-      localStorage.setItem("invoice_studio_canva_v1", JSON.stringify(data));
+      localStorage.setItem("invoice_studio_tsw_v1", JSON.stringify(data));
     }
   }, [data, loaded]);
 
   // Google Docs Floating Rich-Text Toolbar
   useEffect(() => {
     const handleSelection = () => {
+      if (previewMode) {
+        setToolbarPos(null);
+        return;
+      }
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || !sel.toString().trim()) {
         setToolbarPos(null);
@@ -97,7 +103,7 @@ export default function IndustrialInvoiceStudio() {
     };
     document.addEventListener("selectionchange", handleSelection);
     return () => document.removeEventListener("selectionchange", handleSelection);
-  }, []);
+  }, [previewMode]);
 
   const execFormat = (cmd: string, value?: string) => document.execCommand(cmd, false, value);
 
@@ -118,7 +124,6 @@ export default function IndustrialInvoiceStudio() {
     }));
   };
 
-  // Logo upload
   const processLogoFile = useCallback((file: File | null | undefined) => {
     if (!file || !file.type.startsWith("image/")) return;
     const reader = new FileReader();
@@ -129,7 +134,6 @@ export default function IndustrialInvoiceStudio() {
     reader.readAsDataURL(file);
   }, []);
 
-  // Free-form Canvas Image Upload
   const addFreeImageFile = useCallback((file: File | null | undefined) => {
     if (!file || !file.type.startsWith("image/")) return;
     const reader = new FileReader();
@@ -137,7 +141,7 @@ export default function IndustrialInvoiceStudio() {
       const newEl: CanvasElement = {
         id: crypto.randomUUID(),
         type: "image",
-        x: 260,
+        x: 240,
         y: 220,
         width: 180,
         height: 110,
@@ -153,7 +157,6 @@ export default function IndustrialInvoiceStudio() {
     reader.readAsDataURL(file);
   }, []);
 
-  // Global Ctrl+V Paste: if Logo already exists, paste as a new resizable canvas image!
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
@@ -246,7 +249,6 @@ export default function IndustrialInvoiceStudio() {
     setSelectedElementId(copy.id);
   };
 
-  // Line Items & Formulas
   const addItem = () => {
     setData((prev) => ({
       ...prev,
@@ -373,11 +375,33 @@ export default function IndustrialInvoiceStudio() {
     }
   };
 
+  const handleExportPDF = () => {
+    setSelectedBlock(null);
+    setSelectedElementId(null);
+    setToolbarPos(null);
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+
+    const stripHtml = (s: string) => s.replace(/<[^>]*>/g, "").trim();
+    const invNum = stripHtml(data.poNumber || data.metaFields?.[0]?.value || "Invoice");
+    const client = stripHtml(data.clientName || "Client");
+    const originalTitle = document.title;
+    document.title = `${invNum} - ${client}`;
+
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        window.print();
+        document.title = originalTitle;
+      }, 60);
+    });
+  };
+
   const saveToVault = () => {
     const entry = { ...data, id: crypto.randomUUID() };
     const updated = [entry, ...savedVault];
     setSavedVault(updated);
-    localStorage.setItem("invoice_studio_vault_canva_v1", JSON.stringify(updated));
+    localStorage.setItem("invoice_studio_vault_tsw_v1", JSON.stringify(updated));
     notify("Saved snapshot to Vault");
   };
 
@@ -386,7 +410,7 @@ export default function IndustrialInvoiceStudio() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `invoice-${Date.now()}.json`;
+    a.download = `tsw-invoice-${Date.now()}.json`;
     a.click();
   };
 
@@ -419,7 +443,7 @@ export default function IndustrialInvoiceStudio() {
       )}
 
       {/* GOOGLE DOCS FLOATING FORMATTING BAR */}
-      {toolbarPos && (
+      {toolbarPos && !previewMode && (
         <div
           onMouseDown={(e) => e.preventDefault()}
           style={{ top: toolbarPos.top, left: toolbarPos.left }}
@@ -464,163 +488,105 @@ export default function IndustrialInvoiceStudio() {
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* LEFT CANVA + EXCEL STUDIO SIDEBAR                                   */}
-      {/* =================================================================== */}
-      <aside className="no-print w-full lg:w-[440px] bg-white border-r border-slate-200 flex flex-col lg:h-screen shrink-0">
-        <div className="p-4 border-b flex items-center justify-between">
-          <div>
-            <h1 className="text-base font-extrabold tracking-tight">Invoice Studio Ultra</h1>
-            <p className="text-[11px] text-slate-500">
-              Canva Canvas • Google Docs Text • Excel Math
-            </p>
-          </div>
-          <div className="flex gap-1.5">
-            <button
-              onClick={saveToVault}
-              className="px-2.5 py-2 text-xs font-medium border rounded-lg hover:bg-slate-50"
-            >
-              Save
-            </button>
-            <button
-              onClick={() => window.print()}
-              className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-3.5 py-2 rounded-lg text-xs font-semibold shadow-sm"
-            >
-              <Printer className="w-3.5 h-3.5" /> Export PDF
-            </button>
-          </div>
-        </div>
-
-        {/* 4 STUDIO TABS */}
-        <div className="grid grid-cols-4 border-b bg-slate-50 text-[11px] font-semibold">
-          <button
-            onClick={() => setActiveTab("design")}
-            className={`py-2.5 flex items-center justify-center gap-1 border-b-2 ${
-              activeTab === "design"
-                ? "border-slate-900 text-slate-900 bg-white"
-                : "border-transparent text-slate-500"
-            }`}
-          >
-            <LayoutTemplate className="w-3.5 h-3.5" /> Style
-          </button>
-          <button
-            onClick={() => setActiveTab("elements")}
-            className={`py-2.5 flex items-center justify-center gap-1 border-b-2 ${
-              activeTab === "elements"
-                ? "border-slate-900 text-slate-900 bg-white"
-                : "border-transparent text-slate-500"
-            }`}
-          >
-            <Shapes className="w-3.5 h-3.5" /> Elements
-          </button>
-          <button
-            onClick={() => setActiveTab("calc")}
-            className={`py-2.5 flex items-center justify-center gap-1 border-b-2 ${
-              activeTab === "calc"
-                ? "border-slate-900 text-slate-900 bg-white"
-                : "border-transparent text-slate-500"
-            }`}
-          >
-            <Calculator className="w-3.5 h-3.5" /> Math
-          </button>
-          <button
-            onClick={() => setActiveTab("vault")}
-            className={`py-2.5 flex items-center justify-center gap-1 border-b-2 ${
-              activeTab === "vault"
-                ? "border-slate-900 text-slate-900 bg-white"
-                : "border-transparent text-slate-500"
-            }`}
-          >
-            <FolderOpen className="w-3.5 h-3.5" /> Vault
-          </button>
-        </div>
-
-        {/* =============================================================== */}
-        {/* CONTEXT-SENSITIVE INSPECTOR BAR (Always visible when selected)  */}
-        {/* =============================================================== */}
-        {selectedBlock && selectedBlock !== "logo" && (
-          <div className="bg-blue-50/90 border-b border-blue-200 p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-800 flex items-center gap-1">
-                <Type className="w-3 h-3" /> Selected Text Style ({selectedBlock})
-              </span>
+      {/* LEFT STUDIO SIDEBAR */}
+      {!previewMode && (
+        <aside className="no-print w-full lg:w-[440px] bg-white border-r border-slate-200 flex flex-col lg:h-screen shrink-0">
+          <div className="p-4 border-b flex items-center justify-between gap-2">
+            <div>
+              <h1 className="text-base font-extrabold tracking-tight">Invoice Studio Ultra</h1>
+              <p className="text-[11px] text-slate-500">
+                Desktop • iPad • iPhone Touch Ready
+              </p>
+            </div>
+            <div className="flex gap-1.5">
               <button
-                onClick={() => setSelectedBlock(null)}
-                className="text-blue-600 hover:text-blue-900"
+                onClick={() => {
+                  setSelectedBlock(null);
+                  setSelectedElementId(null);
+                  setPreviewMode(true);
+                }}
+                className="px-2.5 py-2 text-xs font-medium border rounded-lg hover:bg-slate-50 flex items-center gap-1"
               >
-                <X className="w-3.5 h-3.5" />
+                <Eye className="w-3.5 h-3.5" /> Preview
+              </button>
+              <button
+                onClick={saveToVault}
+                className="px-2.5 py-2 text-xs font-medium border rounded-lg hover:bg-slate-50"
+              >
+                Save
+              </button>
+              <button
+                onClick={handleExportPDF}
+                className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-3.5 py-2 rounded-lg text-xs font-semibold shadow-sm"
+              >
+                <Printer className="w-3.5 h-3.5" /> Export PDF
               </button>
             </div>
-            <div className="grid grid-cols-12 gap-2">
-              <select
-                value={activeBlockOverride.fontFamily || data.globalFont}
-                onChange={(e) =>
-                  updateBlockStyle(selectedBlock, { fontFamily: e.target.value })
-                }
-                className="col-span-7 px-2 py-1.5 bg-white border border-blue-200 rounded text-xs"
-              >
-                {FONT_LIBRARY.map((f) => (
-                  <option key={f.id} value={f.cssVar}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-              <div className="col-span-3 flex items-center bg-white border border-blue-200 rounded px-1.5">
-                <input
-                  type="number"
-                  min={8}
-                  max={96}
-                  value={activeBlockOverride.fontSize || data.baseFontSize}
-                  onChange={(e) =>
-                    updateBlockStyle(selectedBlock, { fontSize: Number(e.target.value) })
-                  }
-                  className="w-full text-xs outline-none"
-                />
-                <span className="text-[10px] text-slate-400">px</span>
-              </div>
-              <input
-                type="color"
-                value={activeBlockOverride.color || "#0f172a"}
-                onChange={(e) =>
-                  updateBlockStyle(selectedBlock, { color: e.target.value })
-                }
-                className="col-span-2 w-full h-7 rounded cursor-pointer border border-blue-200 bg-white"
-                title="Text Color"
-              />
-            </div>
           </div>
-        )}
 
-        {activeFreeElement && (
-          <div className="bg-indigo-50/90 border-b border-indigo-200 p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-800">
-                Selected {activeFreeElement.type.toUpperCase()} Element
-              </span>
-              <div className="flex items-center gap-2">
+          <div className="grid grid-cols-4 border-b bg-slate-50 text-[11px] font-semibold">
+            <button
+              onClick={() => setActiveTab("design")}
+              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 ${
+                activeTab === "design"
+                  ? "border-slate-900 text-slate-900 bg-white"
+                  : "border-transparent text-slate-500"
+              }`}
+            >
+              <LayoutTemplate className="w-3.5 h-3.5" /> Style
+            </button>
+            <button
+              onClick={() => setActiveTab("elements")}
+              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 ${
+                activeTab === "elements"
+                  ? "border-slate-900 text-slate-900 bg-white"
+                  : "border-transparent text-slate-500"
+              }`}
+            >
+              <Shapes className="w-3.5 h-3.5" /> Elements
+            </button>
+            <button
+              onClick={() => setActiveTab("calc")}
+              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 ${
+                activeTab === "calc"
+                  ? "border-slate-900 text-slate-900 bg-white"
+                  : "border-transparent text-slate-500"
+              }`}
+            >
+              <Calculator className="w-3.5 h-3.5" /> Math
+            </button>
+            <button
+              onClick={() => setActiveTab("vault")}
+              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 ${
+                activeTab === "vault"
+                  ? "border-slate-900 text-slate-900 bg-white"
+                  : "border-transparent text-slate-500"
+              }`}
+            >
+              <FolderOpen className="w-3.5 h-3.5" /> Vault
+            </button>
+          </div>
+
+          {selectedBlock && selectedBlock !== "logo" && (
+            <div className="bg-blue-50/90 border-b border-blue-200 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-blue-800 flex items-center gap-1">
+                  <Type className="w-3 h-3" /> Selected Text Style ({selectedBlock})
+                </span>
                 <button
-                  onClick={() => deleteFreeElement(activeFreeElement.id)}
-                  className="text-red-600 hover:underline text-[11px] font-medium"
-                >
-                  Delete
-                </button>
-                <button
-                  onClick={() => setSelectedElementId(null)}
-                  className="text-indigo-600"
+                  onClick={() => setSelectedBlock(null)}
+                  className="text-blue-600 hover:text-blue-900"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
-            </div>
-
-            {activeFreeElement.type !== "image" && (
               <div className="grid grid-cols-12 gap-2">
                 <select
-                  value={activeFreeElement.fontFamily}
+                  value={activeBlockOverride.fontFamily || data.globalFont}
                   onChange={(e) =>
-                    updateFreeElement(activeFreeElement.id, { fontFamily: e.target.value })
+                    updateBlockStyle(selectedBlock, { fontFamily: e.target.value })
                   }
-                  className="col-span-7 px-2 py-1 bg-white border border-indigo-200 rounded text-xs"
+                  className="col-span-7 px-2 py-1.5 bg-white border border-blue-200 rounded text-xs"
                 >
                   {FONT_LIBRARY.map((f) => (
                     <option key={f.id} value={f.cssVar}>
@@ -628,724 +594,801 @@ export default function IndustrialInvoiceStudio() {
                     </option>
                   ))}
                 </select>
-                <input
-                  type="number"
-                  min={8}
-                  max={96}
-                  value={activeFreeElement.fontSize}
-                  onChange={(e) =>
-                    updateFreeElement(activeFreeElement.id, {
-                      fontSize: Number(e.target.value),
-                    })
-                  }
-                  className="col-span-3 px-2 py-1 bg-white border border-indigo-200 rounded text-xs"
-                />
+                <div className="col-span-3 flex items-center bg-white border border-blue-200 rounded px-1.5">
+                  <input
+                    type="number"
+                    min={8}
+                    max={96}
+                    value={activeBlockOverride.fontSize || data.baseFontSize}
+                    onChange={(e) =>
+                      updateBlockStyle(selectedBlock, { fontSize: Number(e.target.value) })
+                    }
+                    className="w-full text-xs outline-none"
+                  />
+                  <span className="text-[10px] text-slate-400">px</span>
+                </div>
                 <input
                   type="color"
-                  value={activeFreeElement.color}
+                  value={activeBlockOverride.color || "#0f172a"}
                   onChange={(e) =>
-                    updateFreeElement(activeFreeElement.id, { color: e.target.value })
+                    updateBlockStyle(selectedBlock, { color: e.target.value })
                   }
-                  className="col-span-2 w-full h-7 rounded cursor-pointer border border-indigo-200 bg-white"
+                  className="col-span-2 w-full h-7 rounded cursor-pointer border border-blue-200 bg-white"
+                  title="Text Color"
                 />
               </div>
-            )}
-
-            <div className="flex items-center gap-3 text-[11px] text-slate-600">
-              <span>Opacity</span>
-              <input
-                type="range"
-                min={0.1}
-                max={1}
-                step={0.05}
-                value={activeFreeElement.opacity ?? 1}
-                onChange={(e) =>
-                  updateFreeElement(activeFreeElement.id, {
-                    opacity: Number(e.target.value),
-                  })
-                }
-                className="flex-1 accent-indigo-600 h-1.5"
-              />
-              {activeFreeElement.type === "badge" && (
-                <>
-                  <span>Fill</span>
-                  <input
-                    type="color"
-                    value={activeFreeElement.bgColor || "#059669"}
-                    onChange={(e) =>
-                      updateFreeElement(activeFreeElement.id, { bgColor: e.target.value })
-                    }
-                    className="w-6 h-6 rounded cursor-pointer border"
-                  />
-                </>
-              )}
             </div>
-          </div>
-        )}
+          )}
 
-        {/* SCROLLABLE TAB BODY */}
-        <div className="p-5 overflow-y-auto flex-1 space-y-6">
-          {/* TAB 1: DESIGN, GLOBAL FONTS, LOGO & CURRENCY */}
-          {activeTab === "design" && (
-            <>
-              <section className="space-y-2.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Layout Theme
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      { id: "executive", label: "Executive Pro" },
-                      { id: "corporate", label: "Corporate Grid" },
-                      { id: "swiss", label: "Swiss Stone" },
-                      { id: "classic", label: "Classic Header" },
-                      { id: "modern", label: "Modern Clean" },
-                      { id: "editorial", label: "Editorial" },
-                    ] as { id: TemplateType; label: string }[]
-                  ).map((t) => (
-                    <button
-                      key={t.id}
-                      onClick={() => updateField("template", t.id)}
-                      className={`py-2 px-2 rounded-lg border text-xs font-semibold ${
-                        data.template === t.id
-                          ? "border-slate-900 bg-slate-900 text-white"
-                          : "border-slate-200 hover:bg-slate-50 text-slate-700"
-                      }`}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
+          {activeFreeElement && (
+            <div className="bg-indigo-50/90 border-b border-indigo-200 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-800">
+                  Selected {activeFreeElement.type.toUpperCase()} Element
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => deleteFreeElement(activeFreeElement.id)}
+                    className="text-red-600 hover:underline text-[11px] font-medium"
+                  >
+                    Delete
+                  </button>
+                  <button
+                    onClick={() => setSelectedElementId(null)}
+                    className="text-indigo-600"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-              </section>
+              </div>
 
-              {/* Global Typography & Base Font Size */}
-              <section className="space-y-3 border-t pt-4">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Document Typography (Click any text to override individually)
-                </label>
+              {activeFreeElement.type !== "image" && (
                 <div className="grid grid-cols-12 gap-2">
                   <select
-                    value={data.globalFont}
-                    onChange={(e) => updateField("globalFont", e.target.value)}
-                    className="col-span-8 px-2.5 py-2 border rounded-lg text-xs bg-white font-medium"
+                    value={activeFreeElement.fontFamily}
+                    onChange={(e) =>
+                      updateFreeElement(activeFreeElement.id, { fontFamily: e.target.value })
+                    }
+                    className="col-span-7 px-2 py-1 bg-white border border-indigo-200 rounded text-xs"
                   >
                     {FONT_LIBRARY.map((f) => (
                       <option key={f.id} value={f.cssVar}>
-                        {f.label} ({f.category})
+                        {f.label}
                       </option>
                     ))}
                   </select>
-                  <div className="col-span-4 flex items-center border rounded-lg px-2 bg-white">
-                    <span className="text-[10px] text-slate-400 mr-1">Base</span>
-                    <input
-                      type="number"
-                      min={10}
-                      max={20}
-                      value={data.baseFontSize}
-                      onChange={(e) => updateField("baseFontSize", Number(e.target.value))}
-                      className="w-full text-xs font-semibold outline-none text-right"
-                    />
-                    <span className="text-[10px] text-slate-400 ml-0.5">px</span>
-                  </div>
-                </div>
-
-                {/* Brand Accent & Currency */}
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-xs font-medium text-slate-600">Brand Color</span>
-                  <div className="flex items-center gap-1.5">
-                    {["#0f294a", "#0c3b75", "#e15b49", "#059669", "#7c3aed", "#18181b"].map(
-                      (color) => (
-                        <button
-                          key={color}
-                          onClick={() => updateField("accentColor", color)}
-                          className={`w-5 h-5 rounded-full border-2 ${
-                            data.accentColor === color
-                              ? "border-slate-400 scale-110"
-                              : "border-transparent"
-                          }`}
-                          style={{ backgroundColor: color }}
-                        />
-                      )
-                    )}
-                    <input
-                      type="color"
-                      value={data.accentColor}
-                      onChange={(e) => updateField("accentColor", e.target.value)}
-                      className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
-                    <Coins className="w-3.5 h-3.5" /> Currency
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <select
-                      value={
-                        ["CAD", "USD", "EUR", "GBP", "AUD", "INR", "JPY"].includes(
-                          data.currency.toUpperCase()
-                        )
-                          ? data.currency.toUpperCase()
-                          : "CUSTOM"
-                      }
-                      onChange={(e) => {
-                        if (e.target.value !== "CUSTOM") updateField("currency", e.target.value);
-                      }}
-                      className="px-2 py-1 border rounded-lg text-xs bg-white font-medium"
-                    >
-                      <option value="CAD">CAD ($)</option>
-                      <option value="USD">USD ($)</option>
-                      <option value="EUR">EUR (€)</option>
-                      <option value="GBP">GBP (£)</option>
-                      <option value="AUD">AUD ($)</option>
-                      <option value="INR">INR (₹)</option>
-                      <option value="JPY">JPY (¥)</option>
-                      <option value="CUSTOM">Custom</option>
-                    </select>
-                    <input
-                      type="text"
-                      value={data.currency}
-                      onChange={(e) => updateField("currency", e.target.value)}
-                      className="w-16 px-2 py-1 border rounded-lg text-xs text-center uppercase"
-                    />
-                  </div>
-                </div>
-              </section>
-
-              {/* Company Logo Dropzone (4-corner resizable on sheet) */}
-              <section className="space-y-2.5 border-t pt-4">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Company Logo (Pull 4 Corners on Sheet to Resize)
-                </label>
-                <div
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setIsDraggingLogo(true);
-                  }}
-                  onDragLeave={(e) => {
-                    e.preventDefault();
-                    setIsDraggingLogo(false);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    setIsDraggingLogo(false);
-                    processLogoFile(e.dataTransfer.files?.[0]);
-                  }}
-                  className={`border-2 border-dashed rounded-xl p-3.5 text-center transition-all ${
-                    isDraggingLogo
-                      ? "border-blue-600 bg-blue-50"
-                      : "border-slate-300 bg-slate-50/50"
-                  }`}
-                >
-                  {data.logo ? (
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <img
-                          src={data.logo}
-                          alt="Logo"
-                          className="h-9 w-9 object-contain rounded bg-white border p-1"
-                        />
-                        <div className="text-left">
-                          <p className="text-xs font-medium text-slate-700">
-                            {data.logoWidth} × {data.logoHeight}px
-                          </p>
-                          <p className="text-[10px] text-slate-400">
-                            Drag corner handles on invoice to resize
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => updateField("logo", "")}
-                        className="text-xs text-red-600 hover:underline"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  ) : (
-                    <label className="cursor-pointer flex flex-col items-center py-1 space-y-1">
-                      <Upload className="w-4 h-4 text-slate-500" />
-                      <span className="text-xs text-slate-600">
-                        <b className="underline">Browse</b>, drop logo, or{" "}
-                        <kbd className="px-1 py-0.5 text-[10px] bg-white border rounded">Ctrl+V</kbd>
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => processLogoFile(e.target.files?.[0])}
-                        className="hidden"
-                      />
-                    </label>
-                  )}
-                </div>
-              </section>
-            </>
-          )}
-
-          {/* TAB 2: CANVA FREE-FORM ELEMENTS (Add Images, Text Boxes, Stamps, Lines) */}
-          {activeTab === "elements" && (
-            <section className="space-y-4">
-              <div>
-                <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Add Draggable & 4-Corner Resizable Elements
-                </h2>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  Drag anywhere on the sheet • Pull any corner handle to resize
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  onClick={addFreeText}
-                  className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700"
-                >
-                  <Type className="w-5 h-5 text-blue-600" />
-                  + Free Text Box
-                </button>
-
-                <label className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
-                  <ImagePlus className="w-5 h-5 text-emerald-600" />
-                  + Image / Signature
                   <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => addFreeImageFile(e.target.files?.[0])}
-                    className="hidden"
+                    type="number"
+                    min={8}
+                    max={96}
+                    value={activeFreeElement.fontSize}
+                    onChange={(e) =>
+                      updateFreeElement(activeFreeElement.id, {
+                        fontSize: Number(e.target.value),
+                      })
+                    }
+                    className="col-span-3 px-2 py-1 bg-white border border-indigo-200 rounded text-xs"
                   />
-                </label>
-
-                <button
-                  onClick={addFreeBadge}
-                  className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700"
-                >
-                  <Square className="w-5 h-5 text-purple-600" />
-                  + Status Stamp
-                </button>
-
-                <button
-                  onClick={addFreeDivider}
-                  className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700"
-                >
-                  <Minus className="w-5 h-5 text-slate-600" />
-                  + Divider Line
-                </button>
-              </div>
-
-              {data.freeElements.length > 0 && (
-                <div className="border-t pt-4 space-y-2">
-                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Canvas Layers ({data.freeElements.length})
-                  </h3>
-                  {data.freeElements.map((el, i) => (
-                    <div
-                      key={el.id}
-                      onClick={() => setSelectedElementId(el.id)}
-                      className={`p-2.5 border rounded-lg flex items-center justify-between text-xs cursor-pointer ${
-                        selectedElementId === el.id ? "border-blue-500 bg-blue-50/50" : ""
-                      }`}
-                    >
-                      <span className="font-medium capitalize">
-                        Layer {i + 1}: {el.type} ({el.width}×{el.height})
-                      </span>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteFreeElement(el.id);
-                        }}
-                        className="text-slate-400 hover:text-red-500"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
+                  <input
+                    type="color"
+                    value={activeFreeElement.color}
+                    onChange={(e) =>
+                      updateFreeElement(activeFreeElement.id, { color: e.target.value })
+                    }
+                    className="col-span-2 w-full h-7 rounded cursor-pointer border border-indigo-200 bg-white"
+                  />
                 </div>
               )}
-            </section>
+
+              <div className="flex items-center gap-3 text-[11px] text-slate-600">
+                <span>Opacity</span>
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  value={activeFreeElement.opacity ?? 1}
+                  onChange={(e) =>
+                    updateFreeElement(activeFreeElement.id, {
+                      opacity: Number(e.target.value),
+                    })
+                  }
+                  className="flex-1 accent-indigo-600 h-1.5"
+                />
+                {activeFreeElement.type === "badge" && (
+                  <>
+                    <span>Fill</span>
+                    <input
+                      type="color"
+                      value={activeFreeElement.bgColor || "#059669"}
+                      onChange={(e) =>
+                        updateFreeElement(activeFreeElement.id, { bgColor: e.target.value })
+                      }
+                      className="w-6 h-6 rounded cursor-pointer border"
+                    />
+                  </>
+                )}
+              </div>
+            </div>
           )}
 
-          {/* TAB 3: EXCEL / SHEETS FORMULAS & TAX */}
-          {activeTab === "calc" && (
-            <>
-              <section className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
-                    <Percent className="w-3.5 h-3.5" /> Tax (HST / GST / VAT)
+          <div className="p-5 overflow-y-auto flex-1 space-y-6">
+            {activeTab === "design" && (
+              <>
+                <section className="space-y-2.5">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Layout Theme
                   </label>
-                  <input
-                    type="checkbox"
-                    checked={data.hstEnabled}
-                    onChange={(e) => updateField("hstEnabled", e.target.checked)}
-                    className="w-4 h-4 accent-slate-900"
-                  />
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: "tsw", label: "TSW" },
+                        { id: "executive", label: "Executive Pro" },
+                        { id: "corporate", label: "Corporate Grid" },
+                        { id: "swiss", label: "Swiss Stone" },
+                        { id: "classic", label: "Classic Header" },
+                        { id: "modern", label: "Modern Clean" },
+                      ] as { id: TemplateType; label: string }[]
+                    ).map((t) => (
+                      <button
+                        key={t.id}
+                        onClick={() => updateField("template", t.id)}
+                        className={`py-2 px-2 rounded-lg border text-xs font-semibold ${
+                          data.template === t.id
+                            ? "border-slate-900 bg-slate-900 text-white"
+                            : "border-slate-200 hover:bg-slate-50 text-slate-700"
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="space-y-3 border-t pt-4">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Document Typography
+                  </label>
+                  <div className="grid grid-cols-12 gap-2">
+                    <select
+                      value={data.globalFont}
+                      onChange={(e) => updateField("globalFont", e.target.value)}
+                      className="col-span-8 px-2.5 py-2 border rounded-lg text-xs bg-white font-medium"
+                    >
+                      {FONT_LIBRARY.map((f) => (
+                        <option key={f.id} value={f.cssVar}>
+                          {f.label} ({f.category})
+                        </option>
+                      ))}
+                    </select>
+                    <div className="col-span-4 flex items-center border rounded-lg px-2 bg-white">
+                      <span className="text-[10px] text-slate-400 mr-1">Base</span>
+                      <input
+                        type="number"
+                        min={10}
+                        max={20}
+                        value={data.baseFontSize}
+                        onChange={(e) => updateField("baseFontSize", Number(e.target.value))}
+                        className="w-full text-xs font-semibold outline-none text-right"
+                      />
+                      <span className="text-[10px] text-slate-400 ml-0.5">px</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-xs font-medium text-slate-600">Brand Color</span>
+                    <div className="flex items-center gap-1.5">
+                      {["#0c3b75", "#0f294a", "#e15b49", "#059669", "#7c3aed", "#18181b"].map(
+                        (color) => (
+                          <button
+                            key={color}
+                            onClick={() => updateField("accentColor", color)}
+                            className={`w-5 h-5 rounded-full border-2 ${
+                              data.accentColor === color
+                                ? "border-slate-400 scale-110"
+                                : "border-transparent"
+                            }`}
+                            style={{ backgroundColor: color }}
+                          />
+                        )
+                      )}
+                      <input
+                        type="color"
+                        value={data.accentColor}
+                        onChange={(e) => updateField("accentColor", e.target.value)}
+                        className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
+                      <Coins className="w-3.5 h-3.5" /> Currency
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={
+                          ["CAD", "USD", "EUR", "GBP", "AUD", "INR", "JPY"].includes(
+                            data.currency.toUpperCase()
+                          )
+                            ? data.currency.toUpperCase()
+                            : "CUSTOM"
+                        }
+                        onChange={(e) => {
+                          if (e.target.value !== "CUSTOM") updateField("currency", e.target.value);
+                        }}
+                        className="px-2 py-1 border rounded-lg text-xs bg-white font-medium"
+                      >
+                        <option value="CAD">CAD ($)</option>
+                        <option value="USD">USD ($)</option>
+                        <option value="EUR">EUR (€)</option>
+                        <option value="GBP">GBP (£)</option>
+                        <option value="AUD">AUD ($)</option>
+                        <option value="INR">INR (₹)</option>
+                        <option value="JPY">JPY (¥)</option>
+                        <option value="CUSTOM">Custom</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={data.currency}
+                        onChange={(e) => updateField("currency", e.target.value)}
+                        className="w-16 px-2 py-1 border rounded-lg text-xs text-center uppercase"
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                <section className="space-y-2.5 border-t pt-4">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Company Logo (Pull 4 Corners on Sheet to Resize)
+                  </label>
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDraggingLogo(true);
+                    }}
+                    onDragLeave={(e) => {
+                      e.preventDefault();
+                      setIsDraggingLogo(false);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDraggingLogo(false);
+                      processLogoFile(e.dataTransfer.files?.[0]);
+                    }}
+                    className={`border-2 border-dashed rounded-xl p-3.5 text-center transition-all ${
+                      isDraggingLogo
+                        ? "border-blue-600 bg-blue-50"
+                        : "border-slate-300 bg-slate-50/50"
+                    }`}
+                  >
+                    {data.logo ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <img
+                            src={data.logo}
+                            alt="Logo"
+                            className="h-9 w-9 object-contain rounded bg-white border p-1"
+                          />
+                          <div className="text-left">
+                            <p className="text-xs font-medium text-slate-700">
+                              {data.logoWidth} × {data.logoHeight}px
+                            </p>
+                            <p className="text-[10px] text-slate-400">
+                              Drag corner handles on invoice to resize
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => updateField("logo", "")}
+                          className="text-xs text-red-600 hover:underline"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ) : (
+                      <label className="cursor-pointer flex flex-col items-center py-1 space-y-1">
+                        <Upload className="w-4 h-4 text-slate-500" />
+                        <span className="text-xs text-slate-600">
+                          <b className="underline">Browse</b>, drop logo, or{" "}
+                          <kbd className="px-1 py-0.5 text-[10px] bg-white border rounded">Ctrl+V</kbd>
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => processLogoFile(e.target.files?.[0])}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
+                  </div>
+                </section>
+              </>
+            )}
+
+            {activeTab === "elements" && (
+              <section className="space-y-4">
+                <div>
+                  <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Add Draggable & 4-Corner Resizable Elements
+                  </h2>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Touch or drag anywhere • Pull any corner handle to resize
+                  </p>
                 </div>
-                {data.hstEnabled && (
-                  <div className="flex gap-2">
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    onClick={addFreeText}
+                    className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    <Type className="w-5 h-5 text-blue-600" />
+                    + Free Text Box
+                  </button>
+
+                  <label className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                    <ImagePlus className="w-5 h-5 text-emerald-600" />
+                    + Image / Signature
                     <input
-                      type="text"
-                      value={data.hstLabel}
-                      onChange={(e) => updateField("hstLabel", e.target.value)}
-                      className="w-24 px-2.5 py-1 border rounded-lg text-xs font-medium"
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => addFreeImageFile(e.target.files?.[0])}
+                      className="hidden"
                     />
-                    <input
-                      type="number"
-                      step="any"
-                      value={data.hstRate}
-                      onChange={(e) => updateField("hstRate", Number(e.target.value))}
-                      className="w-20 px-2.5 py-1 border rounded-lg text-xs"
-                    />
-                    <button
-                      onClick={() => {
-                        updateField("hstLabel", "HST");
-                        updateField("hstRate", 13);
-                      }}
-                      className="text-[11px] px-2 py-1 bg-slate-100 rounded hover:bg-slate-200"
-                    >
-                      ON 13%
-                    </button>
-                    <button
-                      onClick={() => {
-                        updateField("hstLabel", "GST");
-                        updateField("hstRate", 5);
-                      }}
-                      className="text-[11px] px-2 py-1 bg-slate-100 rounded hover:bg-slate-200"
-                    >
-                      GST 5%
-                    </button>
+                  </label>
+
+                  <button
+                    onClick={addFreeBadge}
+                    className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    <Square className="w-5 h-5 text-purple-600" />
+                    + Status Stamp
+                  </button>
+
+                  <button
+                    onClick={addFreeDivider}
+                    className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    <Minus className="w-5 h-5 text-slate-600" />
+                    + Divider Line
+                  </button>
+                </div>
+
+                {data.freeElements.length > 0 && (
+                  <div className="border-t pt-4 space-y-2">
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Canvas Layers ({data.freeElements.length})
+                    </h3>
+                    {data.freeElements.map((el, i) => (
+                      <div
+                        key={el.id}
+                        onClick={() => setSelectedElementId(el.id)}
+                        className={`p-2.5 border rounded-lg flex items-center justify-between text-xs cursor-pointer ${
+                          selectedElementId === el.id ? "border-blue-500 bg-blue-50/50" : ""
+                        }`}
+                      >
+                        <span className="font-medium capitalize">
+                          Layer {i + 1}: {el.type} ({el.width}×{el.height})
+                        </span>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteFreeElement(el.id);
+                          }}
+                          className="text-slate-400 hover:text-red-500"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 )}
               </section>
+            )}
 
-              <section className="space-y-3 border-t pt-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Custom Formulas & Adjustments
-                    </h2>
-                    <p className="text-[10px] text-slate-400">
-                      Vars: <code>SUBTOTAL</code>, <code>TAX</code>, <code>TOTAL</code>,{" "}
-                      <code>ITEM1</code>...
-                    </p>
+            {activeTab === "calc" && (
+              <>
+                <section className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                      <Percent className="w-3.5 h-3.5" /> Tax (HST / GST / VAT)
+                    </label>
+                    <input
+                      type="checkbox"
+                      checked={data.hstEnabled}
+                      onChange={(e) => updateField("hstEnabled", e.target.checked)}
+                      className="w-4 h-4 accent-slate-900"
+                    />
                   </div>
+                  {data.hstEnabled && (
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={data.hstLabel}
+                        onChange={(e) => updateField("hstLabel", e.target.value)}
+                        className="w-24 px-2.5 py-1 border rounded-lg text-xs font-medium"
+                      />
+                      <input
+                        type="number"
+                        step="any"
+                        value={data.hstRate}
+                        onChange={(e) => updateField("hstRate", Number(e.target.value))}
+                        className="w-20 px-2.5 py-1 border rounded-lg text-xs"
+                      />
+                      <button
+                        onClick={() => {
+                          updateField("hstLabel", "HST");
+                          updateField("hstRate", 13);
+                        }}
+                        className="text-[11px] px-2 py-1 bg-slate-100 rounded hover:bg-slate-200"
+                      >
+                        ON 13%
+                      </button>
+                      <button
+                        onClick={() => {
+                          updateField("hstLabel", "GST");
+                          updateField("hstRate", 5);
+                        }}
+                        className="text-[11px] px-2 py-1 bg-slate-100 rounded hover:bg-slate-200"
+                      >
+                        GST 5%
+                      </button>
+                    </div>
+                  )}
+                </section>
+
+                <section className="space-y-3 border-t pt-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Custom Formulas & Adjustments
+                      </h2>
+                      <p className="text-[10px] text-slate-400">
+                        Vars: <code>SUBTOTAL</code>, <code>TAX</code>, <code>TOTAL</code>,{" "}
+                        <code>ITEM1</code>...
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => addSummaryRow()}
+                      className="text-xs text-blue-600 font-semibold flex items-center gap-1 hover:underline"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Row
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      onClick={() =>
+                        addSummaryRow({
+                          label: "TOTAL ADVANCE PAID:",
+                          mode: "fixed",
+                          value: -500,
+                          applyBeforeTax: false,
+                          bold: true,
+                        })
+                      }
+                      className="text-[11px] px-2 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded"
+                    >
+                      + Advance Paid
+                    </button>
+                    <button
+                      onClick={() =>
+                        addSummaryRow({
+                          label: "50% Deposit Formula",
+                          mode: "formula",
+                          formula: "=-TOTAL * 0.5",
+                          applyBeforeTax: false,
+                          bold: true,
+                        })
+                      }
+                      className="text-[11px] px-2 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded"
+                    >
+                      + 50% Formula
+                    </button>
+                    <button
+                      onClick={() =>
+                        addSummaryRow({
+                          label: "Discount (-10%)",
+                          mode: "percent",
+                          value: -10,
+                          applyBeforeTax: true,
+                        })
+                      }
+                      className="text-[11px] px-2 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded"
+                    >
+                      + % Discount
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {data.summaryRows.map((row) => {
+                      const evalRes = computedRows[row.id];
+                      return (
+                        <div key={row.id} className="p-3 border rounded-lg bg-slate-50 space-y-2 text-xs">
+                          <div className="flex gap-1.5 items-center">
+                            <input
+                              type="text"
+                              value={row.label}
+                              onChange={(e) => updateSummaryRow(row.id, { label: e.target.value })}
+                              className="flex-1 px-2 py-1 bg-white border rounded font-medium"
+                            />
+                            <button
+                              onClick={() => updateSummaryRow(row.id, { bold: !row.bold })}
+                              className={`p-1 rounded border ${
+                                row.bold ? "bg-slate-900 text-white" : "bg-white text-slate-500"
+                              }`}
+                            >
+                              <Bold className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => removeSummaryRow(row.id)}
+                              className="text-slate-400 hover:text-red-500 p-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="flex gap-1.5 items-center">
+                            <select
+                              value={row.mode}
+                              onChange={(e) =>
+                                updateSummaryRow(row.id, { mode: e.target.value as CalcMode })
+                              }
+                              className="px-2 py-1 bg-white border rounded text-[11px]"
+                            >
+                              <option value="fixed">Fixed ($)</option>
+                              <option value="percent">Percent (%)</option>
+                              <option value="formula">Formula (=)</option>
+                            </select>
+
+                            {row.mode === "formula" ? (
+                              <input
+                                type="text"
+                                value={row.formula}
+                                onChange={(e) =>
+                                  updateSummaryRow(row.id, { formula: e.target.value })
+                                }
+                                className={`flex-1 px-2 py-1 bg-white border rounded font-mono text-[11px] ${
+                                  evalRes?.error ? "border-red-500 bg-red-50" : ""
+                                }`}
+                              />
+                            ) : (
+                              <input
+                                type="number"
+                                step="any"
+                                value={row.value}
+                                onChange={(e) =>
+                                  updateSummaryRow(row.id, { value: Number(e.target.value) })
+                                }
+                                className="flex-1 px-2 py-1 bg-white border rounded text-xs"
+                              />
+                            )}
+
+                            <span className="font-semibold text-slate-700 min-w-[68px] text-right">
+                              {evalRes?.error ? "ERR" : formatMoney(evalRes?.amount ?? 0)}
+                            </span>
+                          </div>
+
+                          <label className="flex items-center gap-1.5 text-[11px] text-slate-500 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={row.applyBeforeTax}
+                              onChange={(e) =>
+                                updateSummaryRow(row.id, { applyBeforeTax: e.target.checked })
+                              }
+                              className="accent-slate-900"
+                            />
+                            Apply before tax (uncheck for post-tax payments/deposits)
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section className="space-y-3 border-t pt-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Line Items (ITEM1, ITEM2...)
+                    </h2>
+                    <button
+                      onClick={addItem}
+                      className="text-xs text-blue-600 font-semibold flex items-center gap-1 hover:underline"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Item
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {data.items.map((item, idx) => (
+                      <div key={item.id} className="p-2.5 border rounded-lg bg-slate-50 space-y-2 text-xs">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 bg-slate-200 rounded text-slate-600">
+                            ITEM{idx + 1}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <label className="flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={item.taxable}
+                                onChange={(e) => updateItem(item.id, "taxable", e.target.checked)}
+                                className="accent-slate-900"
+                              />
+                              Taxable
+                            </label>
+                            <button
+                              onClick={() => moveItem(idx, -1)}
+                              className="text-slate-400 hover:text-slate-700"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => moveItem(idx, 1)}
+                              className="text-slate-400 hover:text-slate-700"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => removeItem(item.id)}
+                              className="text-slate-400 hover:text-red-500"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <span className="text-[10px] text-slate-400">Qty / Hrs</span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={item.qty}
+                              onChange={(e) => updateItem(item.id, "qty", Number(e.target.value))}
+                              className="w-full px-2 py-1 bg-white border rounded"
+                            />
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-400">Rate</span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={item.rate}
+                              onChange={(e) => updateItem(item.id, "rate", Number(e.target.value))}
+                              className="w-full px-2 py-1 bg-white border rounded"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </>
+            )}
+
+            {activeTab === "vault" && (
+              <section className="space-y-4">
+                <div className="grid grid-cols-2 gap-2">
                   <button
-                    onClick={() => addSummaryRow()}
-                    className="text-xs text-blue-600 font-semibold flex items-center gap-1 hover:underline"
+                    onClick={() => {
+                      setData(DEFAULT_DATA);
+                      notify("Reset to TSW default");
+                    }}
+                    className="flex items-center justify-center gap-1.5 py-2 px-3 border rounded-lg text-xs font-medium"
                   >
-                    <Plus className="w-3.5 h-3.5" /> Add Row
+                    <RotateCcw className="w-3.5 h-3.5" /> Reset TSW Demo
                   </button>
+                  <button
+                    onClick={exportJSON}
+                    className="flex items-center justify-center gap-1.5 py-2 px-3 border rounded-lg text-xs font-medium"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Export .JSON
+                  </button>
+                  <label className="col-span-2 flex items-center justify-center gap-1.5 py-2 px-3 border rounded-lg text-xs font-medium cursor-pointer hover:bg-slate-50">
+                    <Upload className="w-3.5 h-3.5" /> Import .JSON Backup
+                    <input type="file" accept=".json" onChange={importJSON} className="hidden" />
+                  </label>
                 </div>
 
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    onClick={() =>
-                      addSummaryRow({
-                        label: "Advance Paid",
-                        mode: "fixed",
-                        value: -500,
-                        applyBeforeTax: false,
-                        bold: true,
-                      })
-                    }
-                    className="text-[11px] px-2 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded"
-                  >
-                    + Advance Paid
-                  </button>
-                  <button
-                    onClick={() =>
-                      addSummaryRow({
-                        label: "50% Deposit Formula",
-                        mode: "formula",
-                        formula: "=-TOTAL * 0.5",
-                        applyBeforeTax: false,
-                        bold: true,
-                      })
-                    }
-                    className="text-[11px] px-2 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded"
-                  >
-                    + 50% Formula
-                  </button>
-                  <button
-                    onClick={() =>
-                      addSummaryRow({
-                        label: "Discount (-10%)",
-                        mode: "percent",
-                        value: -10,
-                        applyBeforeTax: true,
-                      })
-                    }
-                    className="text-[11px] px-2 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded"
-                  >
-                    + % Discount
-                  </button>
-                </div>
-
-                <div className="space-y-2.5">
-                  {data.summaryRows.map((row) => {
-                    const evalRes = computedRows[row.id];
-                    return (
-                      <div key={row.id} className="p-3 border rounded-lg bg-slate-50 space-y-2 text-xs">
-                        <div className="flex gap-1.5 items-center">
-                          <input
-                            type="text"
-                            value={row.label}
-                            onChange={(e) => updateSummaryRow(row.id, { label: e.target.value })}
-                            className="flex-1 px-2 py-1 bg-white border rounded font-medium"
+                <div className="border-t pt-4 space-y-2">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Saved Snapshots ({savedVault.length})
+                  </h3>
+                  {savedVault.length === 0 ? (
+                    <p className="text-xs text-slate-400 py-4 text-center">
+                      Click <b>Save</b> at the top to snapshot invoices here.
+                    </p>
+                  ) : (
+                    savedVault.map((inv, idx) => (
+                      <div
+                        key={inv.id}
+                        className="p-3 border rounded-lg flex items-center justify-between hover:bg-slate-50"
+                      >
+                        <div>
+                          <p className="text-xs font-bold">Snapshot #{savedVault.length - idx}</p>
+                          <p
+                            className="text-[11px] text-slate-500"
+                            dangerouslySetInnerHTML={{ __html: inv.clientName }}
                           />
+                        </div>
+                        <div className="flex gap-2">
                           <button
-                            onClick={() => updateSummaryRow(row.id, { bold: !row.bold })}
-                            className={`p-1 rounded border ${
-                              row.bold ? "bg-slate-900 text-white" : "bg-white text-slate-500"
-                            }`}
+                            onClick={() => {
+                              setData(inv);
+                              notify("Loaded snapshot");
+                            }}
+                            className="text-xs px-2.5 py-1 bg-slate-900 text-white rounded"
                           >
-                            <Bold className="w-3.5 h-3.5" />
+                            Load
                           </button>
                           <button
-                            onClick={() => removeSummaryRow(row.id)}
+                            onClick={() => {
+                              const filtered = savedVault.filter((v) => v.id !== inv.id);
+                              setSavedVault(filtered);
+                              localStorage.setItem(
+                                "invoice_studio_vault_tsw_v1",
+                                JSON.stringify(filtered)
+                              );
+                            }}
                             className="text-slate-400 hover:text-red-500 p-1"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
-
-                        <div className="flex gap-1.5 items-center">
-                          <select
-                            value={row.mode}
-                            onChange={(e) =>
-                              updateSummaryRow(row.id, { mode: e.target.value as CalcMode })
-                            }
-                            className="px-2 py-1 bg-white border rounded text-[11px]"
-                          >
-                            <option value="fixed">Fixed ($)</option>
-                            <option value="percent">Percent (%)</option>
-                            <option value="formula">Formula (=)</option>
-                          </select>
-
-                          {row.mode === "formula" ? (
-                            <input
-                              type="text"
-                              value={row.formula}
-                              onChange={(e) =>
-                                updateSummaryRow(row.id, { formula: e.target.value })
-                              }
-                              className={`flex-1 px-2 py-1 bg-white border rounded font-mono text-[11px] ${
-                                evalRes?.error ? "border-red-500 bg-red-50" : ""
-                              }`}
-                            />
-                          ) : (
-                            <input
-                              type="number"
-                              step="any"
-                              value={row.value}
-                              onChange={(e) =>
-                                updateSummaryRow(row.id, { value: Number(e.target.value) })
-                              }
-                              className="flex-1 px-2 py-1 bg-white border rounded text-xs"
-                            />
-                          )}
-
-                          <span className="font-semibold text-slate-700 min-w-[68px] text-right">
-                            {evalRes?.error ? "ERR" : formatMoney(evalRes?.amount ?? 0)}
-                          </span>
-                        </div>
-
-                        <label className="flex items-center gap-1.5 text-[11px] text-slate-500 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={row.applyBeforeTax}
-                            onChange={(e) =>
-                              updateSummaryRow(row.id, { applyBeforeTax: e.target.checked })
-                            }
-                            className="accent-slate-900"
-                          />
-                          Apply before tax (uncheck for post-tax payments/deposits)
-                        </label>
                       </div>
-                    );
-                  })}
+                    ))
+                  )}
                 </div>
               </section>
+            )}
+          </div>
+        </aside>
+      )}
 
-              <section className="space-y-3 border-t pt-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Line Items (ITEM1, ITEM2...)
-                  </h2>
-                  <button
-                    onClick={addItem}
-                    className="text-xs text-blue-600 font-semibold flex items-center gap-1 hover:underline"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add Item
-                  </button>
-                </div>
-                <div className="space-y-2">
-                  {data.items.map((item, idx) => (
-                    <div key={item.id} className="p-2.5 border rounded-lg bg-slate-50 space-y-2 text-xs">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 bg-slate-200 rounded text-slate-600">
-                          ITEM{idx + 1}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <label className="flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={item.taxable}
-                              onChange={(e) => updateItem(item.id, "taxable", e.target.checked)}
-                              className="accent-slate-900"
-                            />
-                            Taxable
-                          </label>
-                          <button
-                            onClick={() => moveItem(idx, -1)}
-                            className="text-slate-400 hover:text-slate-700"
-                          >
-                            <ArrowUp className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => moveItem(idx, 1)}
-                            className="text-slate-400 hover:text-slate-700"
-                          >
-                            <ArrowDown className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => removeItem(item.id)}
-                            className="text-slate-400 hover:text-red-500"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <span className="text-[10px] text-slate-400">Qty / Hrs</span>
-                          <input
-                            type="number"
-                            step="any"
-                            value={item.qty}
-                            onChange={(e) => updateItem(item.id, "qty", Number(e.target.value))}
-                            className="w-full px-2 py-1 bg-white border rounded"
-                          />
-                        </div>
-                        <div>
-                          <span className="text-[10px] text-slate-400">Rate</span>
-                          <input
-                            type="number"
-                            step="any"
-                            value={item.rate}
-                            onChange={(e) => updateItem(item.id, "rate", Number(e.target.value))}
-                            className="w-full px-2 py-1 bg-white border rounded"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            </>
-          )}
-
-          {/* TAB 4: VAULT & JSON BACKUPS */}
-          {activeTab === "vault" && (
-            <section className="space-y-4">
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  onClick={() => {
-                    setData(DEFAULT_DATA);
-                    notify("Reset to Executive Pro default");
-                  }}
-                  className="flex items-center justify-center gap-1.5 py-2 px-3 border rounded-lg text-xs font-medium"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" /> Reset Demo
-                </button>
-                <button
-                  onClick={exportJSON}
-                  className="flex items-center justify-center gap-1.5 py-2 px-3 border rounded-lg text-xs font-medium"
-                >
-                  <Download className="w-3.5 h-3.5" /> Export .JSON
-                </button>
-                <label className="col-span-2 flex items-center justify-center gap-1.5 py-2 px-3 border rounded-lg text-xs font-medium cursor-pointer hover:bg-slate-50">
-                  <Upload className="w-3.5 h-3.5" /> Import .JSON Backup
-                  <input type="file" accept=".json" onChange={importJSON} className="hidden" />
-                </label>
-              </div>
-
-              <div className="border-t pt-4 space-y-2">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Saved Snapshots ({savedVault.length})
-                </h3>
-                {savedVault.length === 0 ? (
-                  <p className="text-xs text-slate-400 py-4 text-center">
-                    Click <b>Save</b> at the top to snapshot invoices here.
-                  </p>
-                ) : (
-                  savedVault.map((inv, idx) => (
-                    <div
-                      key={inv.id}
-                      className="p-3 border rounded-lg flex items-center justify-between hover:bg-slate-50"
-                    >
-                      <div>
-                        <p className="text-xs font-bold">Snapshot #{savedVault.length - idx}</p>
-                        <p
-                          className="text-[11px] text-slate-500"
-                          dangerouslySetInnerHTML={{ __html: inv.clientName }}
-                        />
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => {
-                            setData(inv);
-                            notify("Loaded snapshot");
-                          }}
-                          className="text-xs px-2.5 py-1 bg-slate-900 text-white rounded"
-                        >
-                          Load
-                        </button>
-                        <button
-                          onClick={() => {
-                            const filtered = savedVault.filter((v) => v.id !== inv.id);
-                            setSavedVault(filtered);
-                            localStorage.setItem(
-                              "invoice_studio_vault_canva_v1",
-                              JSON.stringify(filtered)
-                            );
-                          }}
-                          className="text-slate-400 hover:text-red-500 p-1"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </section>
-          )}
+      {/* FLOATING BAR IN CLEAN PREVIEW MODE */}
+      {previewMode && (
+        <div className="no-print fixed top-4 right-4 md:right-6 z-50 flex items-center gap-2 bg-slate-900/95 text-white px-4 py-2.5 rounded-full shadow-2xl border border-slate-700">
+          <span className="hidden sm:inline text-xs text-slate-300 pr-2">Clean Final Preview</span>
+          <button
+            onClick={() => setPreviewMode(false)}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-full text-xs font-medium"
+          >
+            <Pencil className="w-3.5 h-3.5" /> Edit
+          </button>
+          <button
+            onClick={handleExportPDF}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 rounded-full text-xs font-semibold"
+          >
+            <Printer className="w-3.5 h-3.5" /> Export PDF
+          </button>
         </div>
-      </aside>
+      )}
 
-      {/* RIGHT CANVAS: INTERACTIVE CANVA SHEET */}
-      <main className="flex-1 p-4 md:p-10 flex flex-col items-center overflow-y-auto">
-        <CanvaInvoiceSheet
-          data={data}
-          rawSubtotal={rawSubtotal}
-          computedRows={computedRows}
-          taxAmount={taxAmount}
-          totalWithTax={totalWithTax}
-          balanceDue={balanceDue}
-          formatMoney={formatMoney}
-          selectedBlock={selectedBlock}
-          onSelectBlock={setSelectedBlock}
-          selectedElementId={selectedElementId}
-          onSelectElementId={setSelectedElementId}
-          updateField={updateField}
-          updateItem={updateItem}
-          moveItem={moveItem}
-          removeItem={removeItem}
-          addItem={addItem}
-          updateSummaryRow={updateSummaryRow}
-          removeSummaryRow={removeSummaryRow}
-          updateFreeElement={updateFreeElement}
-          deleteFreeElement={deleteFreeElement}
-          duplicateFreeElement={duplicateFreeElement}
-        />
+      {/* RIGHT CANVAS: AUTO-SCALES ON IPHONE & IPAD, 1:1 ON DESKTOP */}
+      <main className="flex-1 p-3 md:p-10 flex flex-col items-center overflow-x-hidden overflow-y-auto">
+        <div className="w-full flex justify-center origin-top scale-[0.45] sm:scale-[0.78] md:scale-100 h-[490px] sm:h-[840px] md:h-auto print:transform-none print:h-auto">
+          <CanvaInvoiceSheet
+            data={data}
+            rawSubtotal={rawSubtotal}
+            computedRows={computedRows}
+            taxAmount={taxAmount}
+            totalWithTax={totalWithTax}
+            balanceDue={balanceDue}
+            formatMoney={formatMoney}
+            selectedBlock={previewMode ? null : selectedBlock}
+            onSelectBlock={setSelectedBlock}
+            selectedElementId={previewMode ? null : selectedElementId}
+            onSelectElementId={setSelectedElementId}
+            updateField={updateField}
+            updateItem={updateItem}
+            moveItem={moveItem}
+            removeItem={removeItem}
+            addItem={addItem}
+            updateSummaryRow={updateSummaryRow}
+            removeSummaryRow={removeSummaryRow}
+            updateFreeElement={updateFreeElement}
+            deleteFreeElement={deleteFreeElement}
+            duplicateFreeElement={duplicateFreeElement}
+          />
+        </div>
       </main>
     </div>
   );
