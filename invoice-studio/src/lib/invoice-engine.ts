@@ -38,22 +38,6 @@ export interface TextStyleOverride {
   letterSpacing?: number;
 }
 
-export interface CanvasElement {
-  id: string;
-  type: "image" | "text" | "divider" | "badge";
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  content: string;
-  fontFamily: string;
-  fontSize: number;
-  color: string;
-  bgColor?: string;
-  borderRadius?: number;
-  opacity?: number;
-}
-
 export interface TableColumn {
   id: string;
   label: string;
@@ -65,8 +49,34 @@ export interface TableColumn {
 
 export interface LineItem {
   id: string;
-  cells: Record<string, string>; // Maps col.id -> raw string, number, or "=C1*D1" formula
+  cells: Record<string, string>;
   taxable: boolean;
+  highlight?: "none" | "accent" | "subtle";
+  bold?: boolean;
+}
+
+export interface UniversalTableData {
+  columns: TableColumn[];
+  rows: LineItem[];
+  showHeader?: boolean;
+  bordered?: boolean;
+}
+
+export interface CanvasElement {
+  id: string;
+  type: "image" | "text" | "divider" | "badge" | "table";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  content: string;
+  fontFamily: string;
+  fontSize: number;
+  color: string;
+  bgColor?: string;
+  borderRadius?: number;
+  opacity?: number;
+  tableData?: UniversalTableData;
 }
 
 export interface SummaryRow {
@@ -116,6 +126,7 @@ export interface InvoiceData {
   hstRate: number;
   columns: TableColumn[];
   items: LineItem[];
+  totalsTable: UniversalTableData;
   summaryRows: SummaryRow[];
   paymentDetails: string;
   notes: string;
@@ -129,6 +140,49 @@ export const DEFAULT_COLUMNS: TableColumn[] = [
   { id: "col_rate", label: "UNIT PRICE", align: "right", isCurrency: true, width: "110px" },
   { id: "col_total", label: "TOTAL", align: "right", isCurrency: true, width: "120px" },
 ];
+
+export const DEFAULT_TOTALS_TABLE: UniversalTableData = {
+  showHeader: false,
+  bordered: true,
+  columns: [
+    { id: "tcol_label", label: "LABEL", align: "left" },
+    { id: "tcol_val", label: "AMOUNT", align: "right", isCurrency: true, width: "132px" },
+  ],
+  rows: [
+    {
+      id: "trow_sub",
+      taxable: false,
+      bold: true,
+      cells: { tcol_label: "Sub total", tcol_val: "=SUBTOTAL" },
+    },
+    {
+      id: "trow_hst",
+      taxable: false,
+      bold: true,
+      cells: { tcol_label: "HST (13%)", tcol_val: "=TAX" },
+    },
+    {
+      id: "trow_tot",
+      taxable: false,
+      bold: true,
+      highlight: "accent",
+      cells: { tcol_label: "TOTAL:", tcol_val: "=B1+B2" },
+    },
+    {
+      id: "trow_adv",
+      taxable: false,
+      bold: true,
+      cells: { tcol_label: "TOTAL ADVANCE PAID:", tcol_val: "0" },
+    },
+    {
+      id: "trow_bal",
+      taxable: false,
+      bold: true,
+      highlight: "accent",
+      cells: { tcol_label: "REMAINING BALANCE :", tcol_val: "=B3-B4" },
+    },
+  ],
+};
 
 export const DEFAULT_LABELS: Record<string, string> = {
   docTitle: "INVOICE",
@@ -224,17 +278,8 @@ export const DEFAULT_DATA: InvoiceData = {
       taxable: true,
     },
   ],
-  summaryRows: [
-    {
-      id: "sr-adv",
-      label: "TOTAL ADVANCE PAID:",
-      mode: "fixed",
-      value: 0,
-      formula: "=0",
-      applyBeforeTax: false,
-      bold: true,
-    },
-  ],
+  totalsTable: DEFAULT_TOTALS_TABLE,
+  summaryRows: [],
   paymentDetails:
     "<b>50% in advance and 50% before Shipping</b><br><b>PLEASE E-TRANSFER TO: email@gmail.com</b><br><b>Photos and videos will be shared before final payment.</b>",
   notes: "Thank you for your business!",
@@ -242,7 +287,7 @@ export const DEFAULT_DATA: InvoiceData = {
 };
 
 /* ========================================================================= */
-/* EXCEL / GOOGLE SHEETS SPREADSHEET EVALUATOR (A1, SUM(E1:E5), AVERAGE...)  */
+/* UNIVERSAL EXCEL / GOOGLE SHEETS EVALUATOR (Works for ANY Table)           */
 /* ========================================================================= */
 export function colIndexToLetter(idx: number): string {
   let s = "";
@@ -288,7 +333,7 @@ export function evaluateSheetGrid(
     }
 
     const key = `${rowIdx}:${colIdx}`;
-    if (visiting.has(key)) return 0; // Prevent circular formula loops
+    if (visiting.has(key)) return 0;
     visiting.add(key);
 
     let val = 0;
@@ -338,7 +383,6 @@ export function evaluateSheetGrid(
     });
   });
 
-  // Last column acts as the line total column (unless only 1 column exists)
   const totalColIdx = Math.max(0, columns.length - 1);
   const rowTotals = items.map((_, rIdx) => getNumericCell(rIdx, totalColIdx));
   const rawSubtotal = rowTotals.reduce((acc, v) => acc + v, 0);
@@ -360,7 +404,6 @@ function evalFormulaString(
     if (expr.startsWith("=")) expr = expr.slice(1);
     if (!expr) return 0;
 
-    // 1. Expand Ranges inside SUM / AVERAGE / MIN / MAX (e.g. SUM(E1:E5))
     expr = expr.replace(
       /\b(SUM|AVERAGE|AVG|MIN|MAX)\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)/gi,
       (_, fn, c1Str, r1Str, c2Str, r2Str) => {
@@ -385,26 +428,22 @@ function evalFormulaString(
       }
     );
 
-    // 2. Replace ROUND(x, d)
     expr = expr.replace(/\bROUND\(([^,]+),(\d+)\)/gi, (_, valExpr, dec) => {
       return `(Math.round((${valExpr}) * Math.pow(10, ${dec})) / Math.pow(10, ${dec}))`;
     });
 
-    // 3. Replace named variables (SUBTOTAL, TAX, TOTAL, ITEM1...)
     const sortedKeys = Object.keys(extraVars).sort((a, b) => b.length - a.length);
     for (const key of sortedKeys) {
       const regex = new RegExp(`\\b${key}\\b`, "gi");
       expr = expr.replace(regex, `(${extraVars[key]})`);
     }
 
-    // 4. Replace A1-style cell coordinates (e.g., C1, D2, E10)
     expr = expr.replace(/\b([A-Z]+)(\d+)\b/gi, (_, colLetters, rowNumStr) => {
       const cIdx = letterToColIndex(colLetters);
       const rIdx = parseInt(rowNumStr, 10) - 1;
       return `(${getCell(rIdx, cIdx)})`;
     });
 
-    // Security whitelist: numbers, math operators, parens, Math.round, Math.pow
     const sanitized = expr.replace(/Math\.(round|pow)/g, "");
     if (!/^[0-9+\-*/().\s]+$/.test(sanitized)) {
       return "#ERR";
@@ -419,44 +458,48 @@ function evalFormulaString(
   }
 }
 
-export function evaluateSpreadsheetFormula(
-  formula: string,
-  vars: Record<string, number>,
-  columns: TableColumn[] = [],
-  items: LineItem[] = []
-): { amount: number; error: boolean } {
-  const { displayGrid } = evaluateSheetGrid(columns, items, vars);
-  const getCell = (r: number, c: number) => {
-    const row = items[r];
-    const col = columns[c];
-    if (!row || !col) return 0;
-    const v = displayGrid[row.id]?.[col.id];
-    return typeof v === "number" ? v : 0;
+export function createStarterElementTable(): UniversalTableData {
+  const c1 = `c_${crypto.randomUUID().slice(0, 5)}`;
+  const c2 = `c_${crypto.randomUUID().slice(0, 5)}`;
+  const c3 = `c_${crypto.randomUUID().slice(0, 5)}`;
+  return {
+    showHeader: true,
+    bordered: true,
+    columns: [
+      { id: c1, label: "ITEM / SPEC", align: "left" },
+      { id: c2, label: "QTY", align: "center", width: "70px" },
+      { id: c3, label: "AMOUNT", align: "right", isCurrency: true, width: "100px" },
+    ],
+    rows: [
+      { id: crypto.randomUUID(), taxable: false, cells: { [c1]: "Custom Item 1", [c2]: "2", [c3]: "=B1*50" } },
+      { id: crypto.randomUUID(), taxable: false, cells: { [c1]: "Total", [c2]: "", [c3]: "=SUM(C1:C1)" } },
+    ],
   };
-  const res = evalFormulaString(formula, getCell, vars);
-  if (typeof res !== "number" || !Number.isFinite(res)) {
-    return { amount: 0, error: true };
-  }
-  return { amount: res, error: false };
 }
 
-// Safely migrates legacy saved invoices to the dynamic cell grid format
 export function migrateInvoiceData(raw: Partial<InvoiceData>): InvoiceData {
   const merged = { ...DEFAULT_DATA, ...raw };
   const cols = merged.columns && merged.columns.length > 0 ? merged.columns : DEFAULT_COLUMNS;
-  const migratedItems = (merged.items || []).map((item: LineItem & { description?: string; qty?: number; rate?: number }, idx: number) => {
-    if (item.cells && typeof item.cells === "object") return item;
-    return {
-      id: item.id || crypto.randomUUID(),
-      taxable: item.taxable ?? true,
-      cells: {
-        col_sr: String(idx + 1),
-        col_desc: item.description || "",
-        col_qty: String(item.qty ?? 1),
-        col_rate: String(item.rate ?? 0),
-        col_total: `=C${idx + 1}*D${idx + 1}`,
-      },
-    };
-  });
-  return { ...merged, columns: cols, items: migratedItems };
+  const migratedItems = (merged.items || []).map(
+    (item: LineItem & { description?: string; qty?: number; rate?: number }, idx: number) => {
+      if (item.cells && typeof item.cells === "object") return item;
+      return {
+        id: item.id || crypto.randomUUID(),
+        taxable: item.taxable ?? true,
+        cells: {
+          col_sr: String(idx + 1),
+          col_desc: item.description || "",
+          col_qty: String(item.qty ?? 1),
+          col_rate: String(item.rate ?? 0),
+          col_total: `=C${idx + 1}*D${idx + 1}`,
+        },
+      };
+    }
+  );
+  const totalsTable =
+    merged.totalsTable && merged.totalsTable.columns && merged.totalsTable.rows
+      ? merged.totalsTable
+      : DEFAULT_TOTALS_TABLE;
+
+  return { ...merged, columns: cols, items: migratedItems, totalsTable };
 }

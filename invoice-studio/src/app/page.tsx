@@ -18,8 +18,6 @@ import {
   FolderOpen,
   Download,
   Type,
-  ArrowUp,
-  ArrowDown,
   Highlighter,
   Check,
   X,
@@ -30,18 +28,17 @@ import {
   Eye,
   Pencil,
   ClipboardPaste,
+  Table2,
 } from "lucide-react";
 import {
   TemplateType,
-  CalcMode,
-  SummaryRow,
   CanvasElement,
   InvoiceData,
   DEFAULT_DATA,
   FONT_LIBRARY,
   colIndexToLetter,
   evaluateSheetGrid,
-  evaluateSpreadsheetFormula,
+  createStarterElementTable,
   migrateInvoiceData,
 } from "@/lib/invoice-engine";
 import { CanvaInvoiceSheet } from "@/components/CanvaCanvas";
@@ -68,9 +65,9 @@ export default function IndustrialInvoiceStudio() {
 
   useEffect(() => {
     try {
-      const current = localStorage.getItem("invoice_studio_tsw_v3");
+      const current = localStorage.getItem("invoice_studio_tsw_v4");
       if (current) setData(migrateInvoiceData(JSON.parse(current)));
-      const vault = localStorage.getItem("invoice_studio_vault_tsw_v3");
+      const vault = localStorage.getItem("invoice_studio_vault_tsw_v4");
       if (vault) {
         const parsedVault = JSON.parse(vault);
         setSavedVault(Array.isArray(parsedVault) ? parsedVault.map(migrateInvoiceData) : []);
@@ -81,7 +78,7 @@ export default function IndustrialInvoiceStudio() {
 
   useEffect(() => {
     if (loaded) {
-      localStorage.setItem("invoice_studio_tsw_v3", JSON.stringify(data));
+      localStorage.setItem("invoice_studio_tsw_v4", JSON.stringify(data));
     }
   }, [data, loaded]);
 
@@ -236,6 +233,25 @@ export default function IndustrialInvoiceStudio() {
     }
   };
 
+  const addFreeTable = () => {
+    const el: CanvasElement = {
+      id: crypto.randomUUID(),
+      type: "table",
+      x: 140,
+      y: 340,
+      width: 420,
+      height: 110,
+      content: "",
+      fontFamily: data.globalFont,
+      fontSize: 12,
+      color: "#0f172a",
+      tableData: createStarterElementTable(),
+    };
+    setData((prev) => ({ ...prev, freeElements: [...prev.freeElements, el] }));
+    setSelectedElementId(el.id);
+    notify("Excel Table added — click any cell for =formulas, drag border to move!");
+  };
+
   const addFreeText = () => {
     const el: CanvasElement = {
       id: crypto.randomUUID(),
@@ -305,190 +321,34 @@ export default function IndustrialInvoiceStudio() {
   };
 
   const duplicateFreeElement = (el: CanvasElement) => {
-    const copy = { ...el, id: crypto.randomUUID(), x: el.x + 24, y: el.y + 24 };
+    const copy = {
+      ...el,
+      id: crypto.randomUUID(),
+      x: el.x + 24,
+      y: el.y + 24,
+      tableData: el.tableData ? JSON.parse(JSON.stringify(el.tableData)) : undefined,
+    };
     setData((prev) => ({ ...prev, freeElements: [...prev.freeElements, copy] }));
     setSelectedElementId(copy.id);
   };
 
   // =========================================================================
-  // DYNAMIC SPREADSHEET COLUMNS & CELLS HANDLERS
+  // LIVE SPREADSHEET SUMMARY VARIABLES (Feeds Totals Table & Element Tables)
   // =========================================================================
-  const addColumn = () => {
-    const nextIdx = data.columns.length;
-    const letter = colIndexToLetter(nextIdx);
-    const newColId = `col_${crypto.randomUUID().slice(0, 6)}`;
-    setData((prev) => ({
-      ...prev,
-      columns: [
-        ...prev.columns,
-        { id: newColId, label: `COL ${letter}`, align: "right", isCurrency: false, width: "92px" },
-      ],
-      items: prev.items.map((item) => ({
-        ...item,
-        cells: { ...item.cells, [newColId]: "" },
-      })),
-    }));
-    notify(`Added Column ${letter}`);
-  };
-
-  const removeColumn = (colId: string) => {
-    if (data.columns.length <= 2) return;
-    setData((prev) => ({
-      ...prev,
-      columns: prev.columns.filter((c) => c.id !== colId),
-      items: prev.items.map((item) => {
-        const nextCells = { ...item.cells };
-        delete nextCells[colId];
-        return { ...item, cells: nextCells };
-      }),
-    }));
-    notify("Column deleted");
-  };
-
-  const updateColumnLabel = (colId: string, label: string) => {
-    setData((prev) => ({
-      ...prev,
-      columns: prev.columns.map((c) => (c.id === colId ? { ...c, label } : c)),
-    }));
-  };
-
-  const updateCell = (itemId: string, colId: string, rawVal: string) => {
-    setData((prev) => ({
-      ...prev,
-      items: prev.items.map((item) =>
-        item.id === itemId ? { ...item, cells: { ...item.cells, [colId]: rawVal } } : item
-      ),
-    }));
-  };
-
-  const addItem = () => {
-    const rowNum = data.items.length + 1;
-    const cells: Record<string, string> = {};
-    data.columns.forEach((col, cIdx) => {
-      if (col.isRowIndex) cells[col.id] = String(rowNum);
-      else if (cIdx === 1) cells[col.id] = "New Line Item";
-      else if (cIdx === 2) cells[col.id] = "1";
-      else if (cIdx === 3) cells[col.id] = "100";
-      else if (cIdx === data.columns.length - 1 && data.columns.length >= 4) {
-        cells[col.id] = `=C${rowNum}*D${rowNum}`;
-      } else {
-        cells[col.id] = "";
-      }
-    });
-
-    setData((prev) => ({
-      ...prev,
-      items: [...prev.items, { id: crypto.randomUUID(), cells, taxable: true }],
-    }));
-  };
-
-  const moveItem = (index: number, dir: -1 | 1) => {
-    const next = index + dir;
-    if (next < 0 || next >= data.items.length) return;
-    const copy = [...data.items];
-    [copy[index], copy[next]] = [copy[next], copy[index]];
-    updateField("items", copy);
-  };
-
-  const removeItem = (id: string) => {
-    setData((prev) => ({ ...prev, items: prev.items.filter((item) => item.id !== id) }));
-  };
-
-  const addSummaryRow = (preset?: Partial<SummaryRow>) => {
-    setData((prev) => ({
-      ...prev,
-      summaryRows: [
-        ...prev.summaryRows,
-        {
-          id: crypto.randomUUID(),
-          label: preset?.label || "Custom Adjustment",
-          mode: preset?.mode || "fixed",
-          value: preset?.value ?? -100,
-          formula: preset?.formula || "=-100",
-          applyBeforeTax: preset?.applyBeforeTax ?? false,
-          bold: preset?.bold ?? false,
-        },
-      ],
-    }));
-  };
-
-  const updateSummaryRow = (id: string, patch: Partial<SummaryRow>) => {
-    setData((prev) => ({
-      ...prev,
-      summaryRows: prev.summaryRows.map((r) => (r.id === id ? { ...r, ...patch } : r)),
-    }));
-  };
-
-  const removeSummaryRow = (id: string) => {
-    setData((prev) => ({
-      ...prev,
-      summaryRows: prev.summaryRows.filter((r) => r.id !== id),
-    }));
-  };
-
-  // =========================================================================
-  // LIVE GOOGLE SHEETS GRID + SUMMARY FORMULA ENGINE
-  // =========================================================================
-  const { displayGrid, rowTotals, rawSubtotal, rawTaxableSubtotal } = evaluateSheetGrid(
+  const { rowTotals, rawSubtotal, rawTaxableSubtotal } = evaluateSheetGrid(
     data.columns,
     data.items
   );
+  const taxAmount = data.hstEnabled ? rawTaxableSubtotal * (data.hstRate / 100) : 0;
 
-  const baseVars: Record<string, number> = {
+  const extraSummaryVars: Record<string, number> = {
     SUBTOTAL: rawSubtotal,
     TAXABLE: rawTaxableSubtotal,
+    TAX: taxAmount,
   };
   rowTotals.forEach((tot, idx) => {
-    baseVars[`ITEM${idx + 1}`] = tot;
+    extraSummaryVars[`ITEM${idx + 1}`] = tot;
   });
-
-  let preTaxAdjustmentTotal = 0;
-  const computedRows: Record<string, { amount: number; error: boolean }> = {};
-
-  data.summaryRows
-    .filter((r) => r.applyBeforeTax)
-    .forEach((r) => {
-      if (r.mode === "fixed") computedRows[r.id] = { amount: r.value, error: false };
-      else if (r.mode === "percent")
-        computedRows[r.id] = { amount: rawSubtotal * (r.value / 100), error: false };
-      else
-        computedRows[r.id] = evaluateSpreadsheetFormula(
-          r.formula,
-          baseVars,
-          data.columns,
-          data.items
-        );
-      preTaxAdjustmentTotal += computedRows[r.id].amount;
-    });
-
-  const taxableRatio = rawSubtotal > 0 ? rawTaxableSubtotal / rawSubtotal : 1;
-  const adjustedTaxableBase = Math.max(
-    0,
-    rawTaxableSubtotal + preTaxAdjustmentTotal * taxableRatio
-  );
-  const taxAmount = data.hstEnabled ? adjustedTaxableBase * (data.hstRate / 100) : 0;
-  const totalWithTax = rawSubtotal + preTaxAdjustmentTotal + taxAmount;
-
-  const postVars: Record<string, number> = { ...baseVars, TAX: taxAmount, TOTAL: totalWithTax };
-  let postTaxAdjustmentTotal = 0;
-
-  data.summaryRows
-    .filter((r) => !r.applyBeforeTax)
-    .forEach((r) => {
-      if (r.mode === "fixed") computedRows[r.id] = { amount: r.value, error: false };
-      else if (r.mode === "percent")
-        computedRows[r.id] = { amount: totalWithTax * (r.value / 100), error: false };
-      else
-        computedRows[r.id] = evaluateSpreadsheetFormula(
-          r.formula,
-          postVars,
-          data.columns,
-          data.items
-        );
-      postTaxAdjustmentTotal += computedRows[r.id].amount;
-    });
-
-  const balanceDue = totalWithTax + postTaxAdjustmentTotal;
 
   const formatMoney = (val: number) => {
     const code = data.currency.trim().toUpperCase();
@@ -538,7 +398,7 @@ export default function IndustrialInvoiceStudio() {
     const entry = { ...data, id: crypto.randomUUID() };
     const updated = [entry, ...savedVault];
     setSavedVault(updated);
-    localStorage.setItem("invoice_studio_vault_tsw_v3", JSON.stringify(updated));
+    localStorage.setItem("invoice_studio_vault_tsw_v4", JSON.stringify(updated));
     notify("Saved snapshot to Vault");
   };
 
@@ -632,7 +492,7 @@ export default function IndustrialInvoiceStudio() {
             <div>
               <h1 className="text-base font-extrabold tracking-tight">Invoice Studio Ultra</h1>
               <p className="text-[11px] text-slate-500">
-                Excel Grid • Movable Boxes • Touch Ready
+                Universal Excel Tables • Movable Boxes
               </p>
             </div>
             <div className="flex gap-1.5">
@@ -791,7 +651,7 @@ export default function IndustrialInvoiceStudio() {
                 </div>
               </div>
 
-              {activeFreeElement.type !== "image" && (
+              {activeFreeElement.type !== "image" && activeFreeElement.type !== "table" && (
                 <div className="grid grid-cols-12 gap-2">
                   <select
                     value={activeFreeElement.fontFamily}
@@ -1060,10 +920,10 @@ export default function IndustrialInvoiceStudio() {
                 <div className="flex items-center justify-between">
                   <div>
                     <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Universal Elements & Touch Clipboard
+                      Universal Elements & Excel Tables
                     </h2>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      Every text field & container on sheet is draggable
+                      Add spreadsheet tables, text boxes, images, or stamps
                     </p>
                   </div>
                   {Object.keys(data.blockOffsets || {}).length > 0 && (
@@ -1086,6 +946,14 @@ export default function IndustrialInvoiceStudio() {
                   >
                     <ClipboardPaste className="w-4 h-4" />
                     Paste Image or Text from Clipboard (iPad / Phone / PC)
+                  </button>
+
+                  <button
+                    onClick={addFreeTable}
+                    className="col-span-2 p-3 border-2 border-emerald-200 bg-emerald-50/50 rounded-xl hover:bg-emerald-50 flex items-center justify-center gap-2 text-xs font-bold text-emerald-800"
+                  >
+                    <Table2 className="w-4 h-4 text-emerald-600" />
+                    + Add Excel Table Element (Rows, Cols & =Formulas)
                   </button>
 
                   <button
@@ -1161,7 +1029,7 @@ export default function IndustrialInvoiceStudio() {
                 <section className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
-                      <Percent className="w-3.5 h-3.5" /> Tax (HST / GST / VAT)
+                      <Percent className="w-3.5 h-3.5" /> Tax Variable (<code>=TAX</code>)
                     </label>
                     <input
                       type="checkbox"
@@ -1207,18 +1075,34 @@ export default function IndustrialInvoiceStudio() {
                   )}
                 </section>
 
-                <section className="space-y-3 border-t pt-4">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                      Spreadsheet Columns ({data.columns.length})
-                    </h2>
-                    <button
-                      onClick={addColumn}
-                      className="text-xs text-blue-600 font-semibold flex items-center gap-1 hover:underline"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Add Column
-                    </button>
+                <section className="space-y-2.5 border-t pt-4">
+                  <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Live Excel Formula Cheat Sheet
+                  </h2>
+                  <div className="p-3 bg-slate-50 border rounded-xl text-[11px] text-slate-600 space-y-1.5">
+                    <p>
+                      • <b>Any Cell:</b> Click any cell in any table and type{" "}
+                      <code className="bg-white border px-1 rounded">=C1*D1</code> or{" "}
+                      <code className="bg-white border px-1 rounded">=SUM(E1:E5)</code>
+                    </p>
+                    <p>
+                      • <b>Totals Box Variables:</b> Use{" "}
+                      <code className="bg-white border px-1 rounded">=SUBTOTAL</code>,{" "}
+                      <code className="bg-white border px-1 rounded">=TAX</code>,{" "}
+                      <code className="bg-white border px-1 rounded">=B1+B2</code>, or{" "}
+                      <code className="bg-white border px-1 rounded">=B3-B4</code>
+                    </p>
+                    <p>
+                      • <b>Columns & Rows:</b> Hover any table header to click <b>+ Col</b>, toggle{" "}
+                      <b>$</b> currency format, or click <b>×</b> to delete columns.
+                    </p>
                   </div>
+                </section>
+
+                <section className="space-y-2 border-t pt-4">
+                  <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Main Table Columns ({data.columns.length})
+                  </h2>
                   <div className="space-y-1.5">
                     {data.columns.map((col, cIdx) => (
                       <div
@@ -1231,7 +1115,14 @@ export default function IndustrialInvoiceStudio() {
                         <input
                           type="text"
                           value={col.label}
-                          onChange={(e) => updateColumnLabel(col.id, e.target.value)}
+                          onChange={(e) =>
+                            updateField(
+                              "columns",
+                              data.columns.map((c) =>
+                                c.id === col.id ? { ...c, label: e.target.value } : c
+                              )
+                            )
+                          }
                           className="flex-1 bg-white border rounded px-2 py-1 text-xs font-medium"
                         />
                         {!col.isRowIndex && (
@@ -1251,165 +1142,8 @@ export default function IndustrialInvoiceStudio() {
                             $
                           </label>
                         )}
-                        {data.columns.length > 2 && !col.isRowIndex && (
-                          <button
-                            onClick={() => removeColumn(col.id)}
-                            className="text-slate-400 hover:text-red-500"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
                       </div>
                     ))}
-                  </div>
-                </section>
-
-                <section className="space-y-3 border-t pt-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                        Summary Formulas & Adjustments
-                      </h2>
-                      <p className="text-[10px] text-slate-400">
-                        Supports <code>=SUM(E1:E5)</code>, <code>=C1*D1</code>,{" "}
-                        <code>SUBTOTAL</code>, <code>TOTAL</code>
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => addSummaryRow()}
-                      className="text-xs text-blue-600 font-semibold flex items-center gap-1 hover:underline"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Add Row
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      onClick={() =>
-                        addSummaryRow({
-                          label: "TOTAL ADVANCE PAID:",
-                          mode: "fixed",
-                          value: -500,
-                          applyBeforeTax: false,
-                          bold: true,
-                        })
-                      }
-                      className="text-[11px] px-2 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded"
-                    >
-                      + Advance Paid
-                    </button>
-                    <button
-                      onClick={() =>
-                        addSummaryRow({
-                          label: "50% Deposit Formula",
-                          mode: "formula",
-                          formula: "=-TOTAL * 0.5",
-                          applyBeforeTax: false,
-                          bold: true,
-                        })
-                      }
-                      className="text-[11px] px-2 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded"
-                    >
-                      + 50% Formula
-                    </button>
-                    <button
-                      onClick={() =>
-                        addSummaryRow({
-                          label: "Discount (-10%)",
-                          mode: "percent",
-                          value: -10,
-                          applyBeforeTax: true,
-                        })
-                      }
-                      className="text-[11px] px-2 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded"
-                    >
-                      + % Discount
-                    </button>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    {data.summaryRows.map((row) => {
-                      const evalRes = computedRows[row.id];
-                      return (
-                        <div key={row.id} className="p-3 border rounded-lg bg-slate-50 space-y-2 text-xs">
-                          <div className="flex gap-1.5 items-center">
-                            <input
-                              type="text"
-                              value={row.label}
-                              onChange={(e) => updateSummaryRow(row.id, { label: e.target.value })}
-                              className="flex-1 px-2 py-1 bg-white border rounded font-medium"
-                            />
-                            <button
-                              onClick={() => updateSummaryRow(row.id, { bold: !row.bold })}
-                              className={`p-1 rounded border ${
-                                row.bold ? "bg-slate-900 text-white" : "bg-white text-slate-500"
-                              }`}
-                            >
-                              <Bold className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => removeSummaryRow(row.id)}
-                              className="text-slate-400 hover:text-red-500 p-1"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-
-                          <div className="flex gap-1.5 items-center">
-                            <select
-                              value={row.mode}
-                              onChange={(e) =>
-                                updateSummaryRow(row.id, { mode: e.target.value as CalcMode })
-                              }
-                              className="px-2 py-1 bg-white border rounded text-[11px]"
-                            >
-                              <option value="fixed">Fixed ($)</option>
-                              <option value="percent">Percent (%)</option>
-                              <option value="formula">Formula (=)</option>
-                            </select>
-
-                            {row.mode === "formula" ? (
-                              <input
-                                type="text"
-                                value={row.formula}
-                                onChange={(e) =>
-                                  updateSummaryRow(row.id, { formula: e.target.value })
-                                }
-                                className={`flex-1 px-2 py-1 bg-white border rounded font-mono text-[11px] ${
-                                  evalRes?.error ? "border-red-500 bg-red-50" : ""
-                                }`}
-                              />
-                            ) : (
-                              <input
-                                type="number"
-                                step="any"
-                                value={row.value}
-                                onChange={(e) =>
-                                  updateSummaryRow(row.id, { value: Number(e.target.value) })
-                                }
-                                className="flex-1 px-2 py-1 bg-white border rounded text-xs"
-                              />
-                            )}
-
-                            <span className="font-semibold text-slate-700 min-w-[68px] text-right">
-                              {evalRes?.error ? "ERR" : formatMoney(evalRes?.amount ?? 0)}
-                            </span>
-                          </div>
-
-                          <label className="flex items-center gap-1.5 text-[11px] text-slate-500 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={row.applyBeforeTax}
-                              onChange={(e) =>
-                                updateSummaryRow(row.id, { applyBeforeTax: e.target.checked })
-                              }
-                              className="accent-slate-900"
-                            />
-                            Apply before tax (uncheck for post-tax payments/deposits)
-                          </label>
-                        </div>
-                      );
-                    })}
                   </div>
                 </section>
               </>
@@ -1475,7 +1209,7 @@ export default function IndustrialInvoiceStudio() {
                               const filtered = savedVault.filter((v) => v.id !== inv.id);
                               setSavedVault(filtered);
                               localStorage.setItem(
-                                "invoice_studio_vault_tsw_v3",
+                                "invoice_studio_vault_tsw_v4",
                                 JSON.stringify(filtered)
                               );
                             }}
@@ -1536,27 +1270,13 @@ export default function IndustrialInvoiceStudio() {
         <div className="w-full flex justify-center origin-top scale-[0.45] sm:scale-[0.78] md:scale-100 print:transform-none">
           <CanvaInvoiceSheet
             data={data}
-            displayGrid={displayGrid}
-            rawSubtotal={rawSubtotal}
-            computedRows={computedRows}
-            taxAmount={taxAmount}
-            totalWithTax={totalWithTax}
-            balanceDue={balanceDue}
+            extraSummaryVars={extraSummaryVars}
             formatMoney={formatMoney}
             selectedBlock={previewMode ? null : selectedBlock}
             onSelectBlock={setSelectedBlock}
             selectedElementId={previewMode ? null : selectedElementId}
             onSelectElementId={setSelectedElementId}
             updateField={updateField}
-            updateCell={updateCell}
-            addColumn={addColumn}
-            removeColumn={removeColumn}
-            updateColumnLabel={updateColumnLabel}
-            moveItem={moveItem}
-            removeItem={removeItem}
-            addItem={addItem}
-            updateSummaryRow={updateSummaryRow}
-            removeSummaryRow={removeSummaryRow}
             updateFreeElement={updateFreeElement}
             deleteFreeElement={deleteFreeElement}
             duplicateFreeElement={duplicateFreeElement}

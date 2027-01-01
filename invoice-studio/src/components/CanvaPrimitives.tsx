@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Trash2, Copy, Move, FunctionSquare } from "lucide-react";
 import { InvoiceData, CanvasElement } from "@/lib/invoice-engine";
+import { UniversalSpreadsheetTable } from "./SpreadsheetTable";
 
 /* ========================================================================= */
 /* 1. MOVABLE CONTAINER WRAPPER (For Totals Box, Payment Box, etc.)          */
@@ -488,7 +489,7 @@ export function ResizableLogoBox({
 }
 
 /* ========================================================================= */
-/* 5. FREE-FORM DRAGGABLE & 4-CORNER TOUCH RESIZABLE ELEMENT                 */
+/* 5. FREE-FORM DRAGGABLE & 4-CORNER TOUCH RESIZABLE ELEMENT (Incl. Tables)  */
 /* ========================================================================= */
 export function FreeCanvasElement({
   el,
@@ -497,6 +498,8 @@ export function FreeCanvasElement({
   onChange,
   onDelete,
   onDuplicate,
+  accentColor = "#0c3b75",
+  formatMoney = (n: number) => `$${n.toFixed(2)}`,
 }: {
   el: CanvasElement;
   selected: boolean;
@@ -504,6 +507,8 @@ export function FreeCanvasElement({
   onChange: (patch: Partial<CanvasElement>) => void;
   onDelete: () => void;
   onDuplicate: () => void;
+  accentColor?: string;
+  formatMoney?: (n: number) => string;
 }) {
   const [editingText, setEditingText] = useState(false);
 
@@ -583,7 +588,7 @@ export function FreeCanvasElement({
         left: `${el.x}px`,
         top: `${el.y}px`,
         width: `${el.width}px`,
-        height: el.type === "text" ? "auto" : `${el.height}px`,
+        height: el.type === "text" || el.type === "table" ? "auto" : `${el.height}px`,
         minHeight: `${el.height}px`,
         fontFamily: el.fontFamily,
         fontSize: `${el.fontSize}px`,
@@ -600,10 +605,10 @@ export function FreeCanvasElement({
       {selected && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="no-print -top-9 left-0 absolute bg-slate-900 text-white rounded-md shadow-lg px-2.5 py-1 flex items-center gap-2.5 text-[11px] whitespace-nowrap"
+          className="no-print -top-9 left-0 absolute bg-slate-900 text-white rounded-md shadow-lg px-2.5 py-1 flex items-center gap-2.5 text-[11px] whitespace-nowrap z-50"
         >
           <span className="font-mono text-slate-300">
-            {el.width}×{el.height}
+            {el.type === "table" ? "✥ Drag Bar" : `${el.width}×${el.height}`}
           </span>
           {(el.type === "text" || el.type === "badge") && (
             <button onClick={() => setEditingText(!editingText)} className="text-blue-300 underline">
@@ -646,6 +651,22 @@ export function FreeCanvasElement({
 
       {el.type === "divider" && (
         <div className="w-full h-full" style={{ backgroundColor: el.color }} />
+      )}
+
+      {el.type === "table" && el.tableData && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="w-full bg-white p-1.5 rounded shadow-xs"
+        >
+          <UniversalSpreadsheetTable
+            table={el.tableData}
+            onChange={(nextTable) => onChange({ tableData: nextTable })}
+            accentColor={accentColor}
+            formatMoney={formatMoney}
+            compact
+            allowRowHighlight
+          />
+        </div>
       )}
 
       {(["nw", "ne", "sw", "se"] as const).map((corner) => {
