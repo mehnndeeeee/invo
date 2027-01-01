@@ -135,30 +135,29 @@ export function UniversalSpreadsheetTable({
   };
 
   const padClass = compact ? "py-1.5 px-2.5" : "py-2 px-3";
-  const borderClass = table.bordered !== false ? "border border-slate-400" : "border-b border-slate-200";
+  const borderClass =
+    table.bordered !== false ? "border border-slate-400" : "border-b border-slate-200";
 
   return (
     <div className="w-full" onClick={(e) => e.stopPropagation()}>
       <table className="w-full border-collapse text-xs">
         {table.showHeader !== false && (
           <thead>
-            <tr
-              className={headerStyle === "solid" ? "text-white" : "border-b-2"}
-              style={{
-                backgroundColor: headerStyle === "solid" ? accentColor : undefined,
-                borderColor: accentColor,
-                color: headerStyle === "solid" ? "#ffffff" : accentColor,
-              }}
-            >
+            <tr>
               {table.columns.map((col, cIdx) => {
                 const colLetter = colIndexToLetter(cIdx);
                 return (
                   <th
                     key={col.id}
-                    style={{ width: col.width }}
+                    style={{
+                      width: col.width,
+                      backgroundColor: headerStyle === "solid" ? accentColor : undefined,
+                      borderColor: headerStyle === "underline" ? accentColor : undefined,
+                      color: headerStyle === "solid" ? "#ffffff" : accentColor,
+                    }}
                     className={`group/col relative ${padClass} font-bold ${
-                      table.bordered !== false ? "border border-slate-400" : ""
-                    } ${
+                      headerStyle === "underline" ? "border-b-2" : ""
+                    } ${table.bordered !== false ? "border border-slate-400" : ""} ${
                       col.align === "right"
                         ? "text-right"
                         : col.align === "center"
@@ -207,12 +206,12 @@ export function UniversalSpreadsheetTable({
                   </th>
                 );
               })}
-              <th className="no-print w-14 bg-white pl-1 text-left align-middle">
+              <th className="no-print w-12 bg-transparent pl-1 text-left align-middle">
                 <button
                   type="button"
                   onClick={addColumn}
                   title="Add column"
-                  className="text-[10px] font-bold text-slate-500 hover:text-blue-600 border border-dashed border-slate-300 hover:border-blue-400 rounded px-1.5 py-0.5 flex items-center gap-0.5 whitespace-nowrap"
+                  className="text-[10px] font-bold text-slate-500 hover:text-blue-600 border border-dashed border-slate-300 hover:border-blue-400 bg-white rounded px-1.5 py-0.5 flex items-center gap-0.5 whitespace-nowrap"
                 >
                   <Plus className="w-3 h-3" /> Col
                 </button>
@@ -227,10 +226,6 @@ export function UniversalSpreadsheetTable({
             return (
               <tr
                 key={row.id}
-                style={{
-                  backgroundColor: isAccentRow ? accentColor : undefined,
-                  color: isAccentRow ? "#ffffff" : undefined,
-                }}
                 className={`group/row ${
                   isAccentRow ? "font-extrabold" : "hover:bg-slate-50/80"
                 }`}
@@ -245,7 +240,10 @@ export function UniversalSpreadsheetTable({
                       <td
                         key={col.id}
                         className={`${padClass} text-center font-bold ${borderClass}`}
-                        style={{ color: isAccentRow ? "#ffffff" : accentColor }}
+                        style={{
+                          backgroundColor: isAccentRow ? accentColor : undefined,
+                          color: isAccentRow ? "#ffffff" : accentColor,
+                        }}
                       >
                         {rIdx + 1}
                       </td>
@@ -256,8 +254,12 @@ export function UniversalSpreadsheetTable({
                     <td
                       key={col.id}
                       style={{
-                        color:
-                          !isAccentRow && compact && cIdx === 0 ? accentColor : undefined,
+                        backgroundColor: isAccentRow ? accentColor : undefined,
+                        color: isAccentRow
+                          ? "#ffffff"
+                          : compact && cIdx === 0
+                          ? accentColor
+                          : undefined,
                       }}
                       className={`${padClass} ${borderClass} ${
                         row.bold || isAccentRow ? "font-bold" : ""
@@ -276,7 +278,7 @@ export function UniversalSpreadsheetTable({
                   );
                 })}
 
-                <td className="no-print pl-1 text-right align-middle whitespace-nowrap">
+                <td className="no-print bg-transparent text-slate-600 pl-1 text-right align-middle whitespace-nowrap">
                   <div className="opacity-0 group-hover/row:opacity-100 inline-flex items-center gap-1 bg-white text-slate-600 border border-slate-200 rounded px-1 py-0.5 shadow-2xs">
                     {allowRowHighlight && (
                       <button

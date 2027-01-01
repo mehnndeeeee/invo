@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { Trash2, Copy, Move, FunctionSquare } from "lucide-react";
+import { Trash2, Copy, Move, FunctionSquare, GripHorizontal } from "lucide-react";
 import { InvoiceData, CanvasElement } from "@/lib/invoice-engine";
 import { UniversalSpreadsheetTable } from "./SpreadsheetTable";
 
@@ -574,7 +574,7 @@ export function FreeCanvasElement({
 
   return (
     <div
-      onPointerDown={startDrag}
+      onPointerDown={el.type === "table" ? undefined : startDrag}
       onClick={(e) => {
         e.stopPropagation();
         onSelect();
@@ -589,7 +589,7 @@ export function FreeCanvasElement({
         top: `${el.y}px`,
         width: `${el.width}px`,
         height: el.type === "text" || el.type === "table" ? "auto" : `${el.height}px`,
-        minHeight: `${el.height}px`,
+        minHeight: el.type === "table" ? undefined : `${el.height}px`,
         fontFamily: el.fontFamily,
         fontSize: `${el.fontSize}px`,
         color: el.color,
@@ -598,8 +598,8 @@ export function FreeCanvasElement({
         opacity: el.opacity ?? 1,
         zIndex: selected ? 45 : 25,
       }}
-      className={`group select-none touch-none ${
-        editingText ? "cursor-text" : "cursor-move"
+      className={`group select-none ${
+        el.type === "table" ? "" : editingText ? "cursor-text touch-none" : "cursor-move touch-none"
       } ${selected ? "ring-2 ring-blue-500" : "hover:ring-1 hover:ring-blue-400/80"}`}
     >
       {selected && (
@@ -607,9 +607,19 @@ export function FreeCanvasElement({
           onPointerDown={(e) => e.stopPropagation()}
           className="no-print -top-9 left-0 absolute bg-slate-900 text-white rounded-md shadow-lg px-2.5 py-1 flex items-center gap-2.5 text-[11px] whitespace-nowrap z-50"
         >
-          <span className="font-mono text-slate-300">
-            {el.type === "table" ? "✥ Drag Bar" : `${el.width}×${el.height}`}
-          </span>
+          {el.type === "table" ? (
+            <button
+              type="button"
+              onPointerDown={startDrag}
+              className="touch-none cursor-grab active:cursor-grabbing flex items-center gap-1 text-emerald-400 font-bold"
+            >
+              <GripHorizontal className="w-3.5 h-3.5" /> Drag Table
+            </button>
+          ) : (
+            <span className="font-mono text-slate-300">
+              {el.width}×{el.height}
+            </span>
+          )}
           {(el.type === "text" || el.type === "badge") && (
             <button onClick={() => setEditingText(!editingText)} className="text-blue-300 underline">
               {editingText ? "Done" : "Edit"}
@@ -654,10 +664,17 @@ export function FreeCanvasElement({
       )}
 
       {el.type === "table" && el.tableData && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="w-full bg-white p-1.5 rounded shadow-xs"
-        >
+        <div className="w-full">
+          <div
+            onPointerDown={startDrag}
+            title="Drag table anywhere"
+            className="no-print touch-none cursor-grab active:cursor-grabbing h-4 bg-slate-800/90 text-white text-[9px] font-semibold px-2 rounded-t flex items-center justify-between opacity-0 group-hover:opacity-100 transition-opacity"
+          >
+            <span className="flex items-center gap-1">
+              <GripHorizontal className="w-3 h-3" /> Drag Table
+            </span>
+            <span>Click cells for =formulas</span>
+          </div>
           <UniversalSpreadsheetTable
             table={el.tableData}
             onChange={(nextTable) => onChange({ tableData: nextTable })}

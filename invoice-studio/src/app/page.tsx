@@ -29,6 +29,8 @@ import {
   Pencil,
   ClipboardPaste,
   Table2,
+  Undo2,
+  Redo2,
 } from "lucide-react";
 import {
   TemplateType,
@@ -45,6 +47,10 @@ import { CanvaInvoiceSheet } from "@/components/CanvaCanvas";
 
 export default function IndustrialInvoiceStudio() {
   const [data, setData] = useState<InvoiceData>(DEFAULT_DATA);
+  const [history, setHistory] = useState<{ past: InvoiceData[]; future: InvoiceData[] }>({
+    past: [],
+    future: [],
+  });
   const [savedVault, setSavedVault] = useState<InvoiceData[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [isDraggingLogo, setIsDraggingLogo] = useState(false);
@@ -62,6 +68,78 @@ export default function IndustrialInvoiceStudio() {
     setToast(msg);
     setTimeout(() => setToast(null), 2600);
   };
+
+  const commitData = useCallback(
+    (updater: InvoiceData | ((prev: InvoiceData) => InvoiceData)) => {
+      setData((prev) => {
+        const next = typeof updater === "function" ? updater(prev) : updater;
+        if (JSON.stringify(prev) === JSON.stringify(next)) return prev;
+        setHistory((h) => ({
+          past: [...h.past.slice(-49), prev],
+          future: [],
+        }));
+        return next;
+      });
+    },
+    []
+  );
+
+  const undo = useCallback(() => {
+    setHistory((h) => {
+      if (h.past.length === 0) return h;
+      const previous = h.past[h.past.length - 1];
+      setData((current) => {
+        setHistory({
+          past: h.past.slice(0, -1),
+          future: [current, ...h.future],
+        });
+        return previous;
+      });
+      notify("Undid last change (Ctrl+Z)");
+      return h;
+    });
+  }, []);
+
+  const redo = useCallback(() => {
+    setHistory((h) => {
+      if (h.future.length === 0) return h;
+      const next = h.future[0];
+      setData((current) => {
+        setHistory({
+          past: [...h.past, current],
+          future: h.future.slice(1),
+        });
+        return next;
+      });
+      notify("Redid change (Ctrl+Shift+Z)");
+      return h;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const isMod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (!isMod || (key !== "z" && key !== "y")) return;
+
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.isContentEditable;
+      if (isTyping) return;
+
+      if (key === "z" && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+      } else if ((key === "z" && e.shiftKey) || key === "y") {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [undo, redo]);
 
   useEffect(() => {
     try {
@@ -113,14 +191,14 @@ export default function IndustrialInvoiceStudio() {
   const execFormat = (cmd: string, value?: string) => document.execCommand(cmd, false, value);
 
   const updateField = <K extends keyof InvoiceData>(field: K, value: InvoiceData[K]) => {
-    setData((prev) => ({ ...prev, [field]: value }));
+    commitData((prev) => ({ ...prev, [field]: value }));
   };
 
   const updateBlockStyle = (
     blockKey: string,
     patch: { fontFamily?: string; fontSize?: number; color?: string; letterSpacing?: number }
   ) => {
-    setData((prev) => ({
+    commitData((prev) => ({
       ...prev,
       textStyles: {
         ...prev.textStyles,
@@ -130,45 +208,51 @@ export default function IndustrialInvoiceStudio() {
   };
 
   const resetSingleBlockOffset = (blockKey: string) => {
-    setData((prev) => {
+    commitData((prev) => {
       const nextOffsets = { ...(prev.blockOffsets || {}) };
       delete nextOffsets[blockKey];
       return { ...prev, blockOffsets: nextOffsets };
     });
   };
 
-  const processLogoFile = useCallback((file: File | null | undefined) => {
-    if (!file || !file.type.startsWith("image/")) return;
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      setData((prev) => ({ ...prev, logo: reader.result as string }));
-      notify("Logo added — drag to move, pull 4 corners to resize!");
-    };
-    reader.readAsDataURL(file);
-  }, []);
-
-  const addFreeImageFile = useCallback((file: File | null | undefined) => {
-    if (!file || !file.type.startsWith("image/")) return;
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const newEl: CanvasElement = {
-        id: crypto.randomUUID(),
-        type: "image",
-        x: 240,
-        y: 220,
-        width: 180,
-        height: 110,
-        content: reader.result as string,
-        fontFamily: DEFAULT_DATA.globalFont,
-        fontSize: 14,
-        color: "#0f172a",
+  const processLogoFile = useCallback(
+    (file: File | null | undefined) => {
+      if (!file || !file.type.startsWith("image/")) return;
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        commitData((prev) => ({ ...prev, logo: reader.result as string }));
+        notify("Logo added — drag to move, pull 4 corners to resize!");
       };
-      setData((prev) => ({ ...prev, freeElements: [...prev.freeElements, newEl] }));
-      setSelectedElementId(newEl.id);
-      notify("Image added — drag to move, pull corners to resize!");
-    };
-    reader.readAsDataURL(file);
-  }, []);
+      reader.readAsDataURL(file);
+    },
+    [commitData]
+  );
+
+  const addFreeImageFile = useCallback(
+    (file: File | null | undefined) => {
+      if (!file || !file.type.startsWith("image/")) return;
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const newEl: CanvasElement = {
+          id: crypto.randomUUID(),
+          type: "image",
+          x: 240,
+          y: 220,
+          width: 180,
+          height: 110,
+          content: reader.result as string,
+          fontFamily: DEFAULT_DATA.globalFont,
+          fontSize: 14,
+          color: "#0f172a",
+        };
+        commitData((prev) => ({ ...prev, freeElements: [...prev.freeElements, newEl] }));
+        setSelectedElementId(newEl.id);
+        notify("Image added — drag to move, pull corners to resize!");
+      };
+      reader.readAsDataURL(file);
+    },
+    [commitData]
+  );
 
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
@@ -220,7 +304,7 @@ export default function IndustrialInvoiceStudio() {
               fontSize: 13,
               color: "#0f172a",
             };
-            setData((prev) => ({ ...prev, freeElements: [...prev.freeElements, el] }));
+            commitData((prev) => ({ ...prev, freeElements: [...prev.freeElements, el] }));
             setSelectedElementId(el.id);
             notify("Pasted text box onto invoice!");
             return;
@@ -247,9 +331,9 @@ export default function IndustrialInvoiceStudio() {
       color: "#0f172a",
       tableData: createStarterElementTable(),
     };
-    setData((prev) => ({ ...prev, freeElements: [...prev.freeElements, el] }));
+    commitData((prev) => ({ ...prev, freeElements: [...prev.freeElements, el] }));
     setSelectedElementId(el.id);
-    notify("Excel Table added — click any cell for =formulas, drag border to move!");
+    notify("Excel Table added — grab top bar to drag, click cells for =formulas!");
   };
 
   const addFreeText = () => {
@@ -265,7 +349,7 @@ export default function IndustrialInvoiceStudio() {
       fontSize: 13,
       color: "#0f172a",
     };
-    setData((prev) => ({ ...prev, freeElements: [...prev.freeElements, el] }));
+    commitData((prev) => ({ ...prev, freeElements: [...prev.freeElements, el] }));
     setSelectedElementId(el.id);
   };
 
@@ -284,7 +368,7 @@ export default function IndustrialInvoiceStudio() {
       bgColor: "#059669",
       borderRadius: 6,
     };
-    setData((prev) => ({ ...prev, freeElements: [...prev.freeElements, el] }));
+    commitData((prev) => ({ ...prev, freeElements: [...prev.freeElements, el] }));
     setSelectedElementId(el.id);
   };
 
@@ -301,19 +385,19 @@ export default function IndustrialInvoiceStudio() {
       fontSize: 12,
       color: data.accentColor,
     };
-    setData((prev) => ({ ...prev, freeElements: [...prev.freeElements, el] }));
+    commitData((prev) => ({ ...prev, freeElements: [...prev.freeElements, el] }));
     setSelectedElementId(el.id);
   };
 
   const updateFreeElement = (id: string, patch: Partial<CanvasElement>) => {
-    setData((prev) => ({
+    commitData((prev) => ({
       ...prev,
       freeElements: prev.freeElements.map((el) => (el.id === id ? { ...el, ...patch } : el)),
     }));
   };
 
   const deleteFreeElement = (id: string) => {
-    setData((prev) => ({
+    commitData((prev) => ({
       ...prev,
       freeElements: prev.freeElements.filter((el) => el.id !== id),
     }));
@@ -328,13 +412,10 @@ export default function IndustrialInvoiceStudio() {
       y: el.y + 24,
       tableData: el.tableData ? JSON.parse(JSON.stringify(el.tableData)) : undefined,
     };
-    setData((prev) => ({ ...prev, freeElements: [...prev.freeElements, copy] }));
+    commitData((prev) => ({ ...prev, freeElements: [...prev.freeElements, copy] }));
     setSelectedElementId(copy.id);
   };
 
-  // =========================================================================
-  // LIVE SPREADSHEET SUMMARY VARIABLES (Feeds Totals Table & Element Tables)
-  // =========================================================================
   const { rowTotals, rawSubtotal, rawTaxableSubtotal } = evaluateSheetGrid(
     data.columns,
     data.items
@@ -417,7 +498,7 @@ export default function IndustrialInvoiceStudio() {
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        setData(migrateInvoiceData(JSON.parse(reader.result as string)));
+        commitData(migrateInvoiceData(JSON.parse(reader.result as string)));
         notify("Invoice loaded from JSON");
       } catch {
         notify("Invalid JSON file");
@@ -491,9 +572,29 @@ export default function IndustrialInvoiceStudio() {
           <div className="p-4 border-b flex items-center justify-between gap-2">
             <div>
               <h1 className="text-base font-extrabold tracking-tight">Invoice Studio Ultra</h1>
-              <p className="text-[11px] text-slate-500">
-                Universal Excel Tables • Movable Boxes
-              </p>
+              <div className="flex items-center gap-1.5 mt-1">
+                <button
+                  type="button"
+                  onClick={undo}
+                  disabled={history.past.length === 0}
+                  title="Undo (Ctrl+Z)"
+                  className="p-1 border rounded hover:bg-slate-100 disabled:opacity-30 text-slate-700"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={redo}
+                  disabled={history.future.length === 0}
+                  title="Redo (Ctrl+Shift+Z)"
+                  className="p-1 border rounded hover:bg-slate-100 disabled:opacity-30 text-slate-700"
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                </button>
+                <span className="text-[10px] text-slate-400">
+                  {history.past.length > 0 ? `${history.past.length} steps` : "Ready"}
+                </span>
+              </div>
             </div>
             <div className="flex gap-1.5">
               <button
@@ -1093,8 +1194,8 @@ export default function IndustrialInvoiceStudio() {
                       <code className="bg-white border px-1 rounded">=B3-B4</code>
                     </p>
                     <p>
-                      • <b>Columns & Rows:</b> Hover any table header to click <b>+ Col</b>, toggle{" "}
-                      <b>$</b> currency format, or click <b>×</b> to delete columns.
+                      • <b>Undo / Redo:</b> Press <kbd className="bg-white border px-1 rounded">Ctrl+Z</kbd> to undo or{" "}
+                      <kbd className="bg-white border px-1 rounded">Ctrl+Shift+Z</kbd> to redo any edit.
                     </p>
                   </div>
                 </section>
@@ -1154,7 +1255,7 @@ export default function IndustrialInvoiceStudio() {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={() => {
-                      setData(DEFAULT_DATA);
+                      commitData(DEFAULT_DATA);
                       notify("Reset to TSW default");
                     }}
                     className="flex items-center justify-center gap-1.5 py-2 px-3 border rounded-lg text-xs font-medium"
@@ -1197,7 +1298,7 @@ export default function IndustrialInvoiceStudio() {
                         <div className="flex gap-2">
                           <button
                             onClick={() => {
-                              setData(migrateInvoiceData(inv));
+                              commitData(migrateInvoiceData(inv));
                               notify("Loaded snapshot");
                             }}
                             className="text-xs px-2.5 py-1 bg-slate-900 text-white rounded"
