@@ -5,8 +5,16 @@ import { Trash2, Copy, Move, FunctionSquare, GripHorizontal } from "lucide-react
 import { InvoiceData, CanvasElement } from "@/lib/invoice-engine";
 import { UniversalSpreadsheetTable } from "./SpreadsheetTable";
 
+// Measures active CSS scale on mobile/iPad so fingertip drag tracks 1:1
+function getCanvasScale(el: HTMLElement | null): number {
+  const sheet = el?.closest("#invoice-sheet") as HTMLElement | null;
+  if (!sheet || !sheet.offsetWidth) return 1;
+  const rect = sheet.getBoundingClientRect();
+  return rect.width / sheet.offsetWidth || 1;
+}
+
 /* ========================================================================= */
-/* 1. MOVABLE CONTAINER WRAPPER (For Totals Box, Payment Box, etc.)          */
+/* 1. MOVABLE CONTAINER WRAPPER (Totals Box, Payment Box, etc.)              */
 /* ========================================================================= */
 export function MovableContainer({
   containerKey,
@@ -30,7 +38,11 @@ export function MovableContainer({
   const startDrag = (e: React.PointerEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
     onSelect();
+
+    const scale = getCanvasScale(target);
     const startX = e.clientX;
     const startY = e.clientY;
     const initX = pos.x;
@@ -38,22 +50,29 @@ export function MovableContainer({
 
     const onPointerMove = (ev: PointerEvent) => {
       onMove(containerKey, {
-        x: Math.round(initX + (ev.clientX - startX)),
-        y: Math.round(initY + (ev.clientY - startY)),
+        x: Math.round(initX + (ev.clientX - startX) / scale),
+        y: Math.round(initY + (ev.clientY - startY) / scale),
       });
     };
 
-    const onPointerUp = () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
+    const onPointerUp = (ev: PointerEvent) => {
+      try {
+        target.releasePointerCapture(ev.pointerId);
+      } catch {}
+      target.removeEventListener("pointermove", onPointerMove);
+      target.removeEventListener("pointerup", onPointerUp);
     };
 
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
+    target.addEventListener("pointermove", onPointerMove);
+    target.addEventListener("pointerup", onPointerUp);
   };
 
   return (
     <div
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
       style={{
         transform:
           pos.x !== 0 || pos.y !== 0 ? `translate(${pos.x}px, ${pos.y}px)` : undefined,
@@ -61,19 +80,19 @@ export function MovableContainer({
         position: "relative",
         zIndex: selected ? 35 : "auto",
       }}
-      className={`group/box relative transition-shadow ${
-        selected ? "ring-2 ring-blue-500/80 rounded-md" : ""
+      className={`group/box relative transition-shadow rounded-md ${
+        selected ? "ring-2 ring-blue-600 bg-blue-50/10" : "hover:ring-1 hover:ring-blue-300"
       } ${className}`}
     >
       <button
         type="button"
         onPointerDown={startDrag}
-        title="Drag entire container anywhere"
-        className={`no-print touch-none cursor-grab active:cursor-grabbing -top-5 right-0 absolute bg-slate-900 text-white rounded px-2 py-0.5 shadow flex items-center gap-1 text-[10px] font-semibold transition-opacity z-40 ${
+        title="Drag entire box anywhere"
+        className={`no-print touch-none select-none cursor-grab active:cursor-grabbing -top-7 right-0 absolute bg-blue-600 text-white rounded-full px-3 py-1 shadow-md flex items-center gap-1.5 text-[11px] font-bold transition-opacity z-40 ${
           selected ? "opacity-100" : "opacity-0 group-hover/box:opacity-100"
         }`}
       >
-        <Move className="w-2.5 h-2.5" /> Move Box
+        <Move className="w-3.5 h-3.5" /> Move Box
       </button>
       {children}
     </div>
@@ -124,8 +143,8 @@ export function SpreadsheetCell({
   if (editing) {
     return (
       <div className="relative w-full" onClick={(e) => e.stopPropagation()}>
-        <div className="no-print -top-5 left-0 absolute bg-slate-900 text-white text-[9px] font-mono px-1.5 py-0.5 rounded shadow z-50 flex items-center gap-1">
-          <FunctionSquare className="w-2.5 h-2.5 text-emerald-400" />
+        <div className="no-print -top-6 left-0 absolute bg-slate-900 text-white text-[10px] font-mono px-2 py-0.5 rounded shadow z-50 flex items-center gap-1">
+          <FunctionSquare className="w-3 h-3 text-emerald-400" />
           <span>{coord}</span>
         </div>
         <input
@@ -144,7 +163,7 @@ export function SpreadsheetCell({
             }
           }}
           placeholder="Value or =C1*D1"
-          className={`w-full bg-blue-50 text-slate-900 outline-none ring-2 ring-blue-500 rounded px-1.5 py-0.5 font-mono text-xs ${
+          className={`w-full bg-blue-50 text-slate-900 outline-none ring-2 ring-blue-500 rounded px-1.5 py-1 font-mono text-xs ${
             align === "right"
               ? "text-right"
               : align === "center"
@@ -171,7 +190,7 @@ export function SpreadsheetCell({
       }}
       title={`${coord}: ${rawValue || "Empty"} (Tap to edit or enter =formula)`}
       style={style}
-      className={`cursor-text min-h-[20px] rounded px-1 -mx-1 hover:bg-blue-50/70 hover:ring-1 hover:ring-blue-400 transition-colors relative group/cell ${
+      className={`cursor-text min-h-[22px] rounded px-1 -mx-1 hover:bg-blue-50/70 hover:ring-1 hover:ring-blue-400 transition-colors relative group/cell ${
         align === "right"
           ? "text-right"
           : align === "center"
@@ -181,7 +200,7 @@ export function SpreadsheetCell({
     >
       {isFormula && (
         <span
-          className="no-print absolute top-0 right-0 w-1.5 h-1.5 bg-emerald-500 rounded-full opacity-70"
+          className="no-print absolute top-0.5 right-0.5 w-1.5 h-1.5 bg-emerald-500 rounded-full opacity-75"
           title={`Formula: ${rawValue}`}
         />
       )}
@@ -237,7 +256,11 @@ export function StyledEditable({
     if (!movable || !onMoveBlock) return;
     e.preventDefault();
     e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
     onSelectBlock(blockKey);
+
+    const scale = getCanvasScale(target);
     const startX = e.clientX;
     const startY = e.clientY;
     const initX = offset.x;
@@ -245,18 +268,21 @@ export function StyledEditable({
 
     const onMove = (ev: PointerEvent) => {
       onMoveBlock(blockKey, {
-        x: Math.round(initX + (ev.clientX - startX)),
-        y: Math.round(initY + (ev.clientY - startY)),
+        x: Math.round(initX + (ev.clientX - startX) / scale),
+        y: Math.round(initY + (ev.clientY - startY) / scale),
       });
     };
 
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+    const onUp = (ev: PointerEvent) => {
+      try {
+        target.releasePointerCapture(ev.pointerId);
+      } catch {}
+      target.removeEventListener("pointermove", onMove);
+      target.removeEventListener("pointerup", onUp);
     };
 
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    target.addEventListener("pointermove", onMove);
+    target.addEventListener("pointerup", onUp);
   };
 
   const mergedStyle: React.CSSProperties = {
@@ -286,11 +312,11 @@ export function StyledEditable({
           type="button"
           onPointerDown={startDrag}
           title="Drag to move anywhere"
-          className={`no-print touch-none cursor-grab active:cursor-grabbing -top-4 -left-1 absolute bg-slate-900 text-white rounded px-1 py-0.5 shadow flex items-center gap-0.5 text-[9px] transition-opacity z-40 ${
+          className={`no-print touch-none select-none cursor-grab active:cursor-grabbing -top-6 -left-1 absolute bg-blue-600 text-white rounded-full px-2 py-0.5 shadow-md flex items-center gap-1 text-[10px] font-bold transition-opacity z-40 ${
             isSelected ? "opacity-100" : "opacity-0 group-hover/txt:opacity-100"
           }`}
         >
-          <Move className="w-2.5 h-2.5" />
+          <Move className="w-3 h-3" />
         </button>
       )}
       <div
@@ -394,7 +420,11 @@ export function ResizableLogoBox({
   const startDrag = (e: React.PointerEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
     onSelect();
+
+    const scale = getCanvasScale(target);
     const startX = e.clientX;
     const startY = e.clientY;
     const initX = offset.x;
@@ -402,43 +432,53 @@ export function ResizableLogoBox({
 
     const onPointerMove = (ev: PointerEvent) => {
       onMove({
-        x: Math.round(initX + (ev.clientX - startX)),
-        y: Math.round(initY + (ev.clientY - startY)),
+        x: Math.round(initX + (ev.clientX - startX) / scale),
+        y: Math.round(initY + (ev.clientY - startY) / scale),
       });
     };
 
-    const onPointerUp = () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp);
+    const onPointerUp = (ev: PointerEvent) => {
+      try {
+        target.releasePointerCapture(ev.pointerId);
+      } catch {}
+      target.removeEventListener("pointermove", onPointerMove);
+      target.removeEventListener("pointerup", onPointerUp);
     };
 
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
+    target.addEventListener("pointermove", onPointerMove);
+    target.addEventListener("pointerup", onPointerUp);
   };
 
   const startResize = (e: React.PointerEvent, corner: "nw" | "ne" | "sw" | "se") => {
     e.preventDefault();
     e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+
+    const scale = getCanvasScale(target);
     const startX = e.clientX;
     const startY = e.clientY;
     const initW = width;
     const initH = height;
 
     const onMove = (ev: PointerEvent) => {
-      const dx = ev.clientX - startX;
-      const dy = ev.clientY - startY;
+      const dx = (ev.clientX - startX) / scale;
+      const dy = (ev.clientY - startY) / scale;
       const newW = corner.includes("e") ? Math.max(32, initW + dx) : Math.max(32, initW - dx);
       const newH = corner.includes("s") ? Math.max(24, initH + dy) : Math.max(24, initH - dy);
       onResize(Math.round(newW), Math.round(newH));
     };
 
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+    const onUp = (ev: PointerEvent) => {
+      try {
+        target.releasePointerCapture(ev.pointerId);
+      } catch {}
+      target.removeEventListener("pointermove", onMove);
+      target.removeEventListener("pointerup", onUp);
     };
 
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    target.addEventListener("pointermove", onMove);
+    target.addEventListener("pointerup", onUp);
   };
 
   return (
@@ -456,31 +496,31 @@ export function ResizableLogoBox({
         zIndex: selected ? 35 : 20,
       }}
       className={`group select-none inline-block touch-none cursor-move ${
-        selected ? "ring-2 ring-blue-500" : "hover:ring-1 hover:ring-blue-400/70"
+        selected ? "ring-2 ring-blue-600" : "hover:ring-1 hover:ring-blue-400/70"
       }`}
     >
       <img src={src} alt="Logo" className="w-full h-full object-contain pointer-events-none" />
       {(["nw", "ne", "sw", "se"] as const).map((corner) => {
         const pos =
           corner === "nw"
-            ? "-top-2.5 -left-2.5 cursor-nwse-resize"
+            ? "-top-3 -left-3 cursor-nwse-resize"
             : corner === "ne"
-            ? "-top-2.5 -right-2.5 cursor-nesw-resize"
+            ? "-top-3 -right-3 cursor-nesw-resize"
             : corner === "sw"
-            ? "-bottom-2.5 -left-2.5 cursor-nesw-resize"
-            : "-bottom-2.5 -right-2.5 cursor-nwse-resize";
+            ? "-bottom-3 -left-3 cursor-nesw-resize"
+            : "-bottom-3 -right-3 cursor-nwse-resize";
         return (
           <div
             key={corner}
             onPointerDown={(e) => startResize(e, corner)}
-            className={`no-print touch-none absolute w-5 h-5 md:w-3.5 md:h-3.5 bg-white border-2 border-blue-600 rounded-full shadow-sm transition-opacity ${pos} ${
+            className={`no-print touch-none absolute w-6 h-6 md:w-4 md:h-4 bg-white border-2 border-blue-600 rounded-full shadow-md transition-opacity ${pos} ${
               selected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
             }`}
           />
         );
       })}
       {selected && (
-        <div className="no-print -top-6 left-0 absolute bg-blue-600 text-white text-[10px] font-mono px-1.5 py-0.5 rounded shadow whitespace-nowrap">
+        <div className="no-print -top-7 left-0 absolute bg-blue-600 text-white text-[10px] font-mono px-2 py-0.5 rounded-full shadow whitespace-nowrap">
           {width} × {height}px
         </div>
       )}
@@ -489,7 +529,7 @@ export function ResizableLogoBox({
 }
 
 /* ========================================================================= */
-/* 5. FREE-FORM DRAGGABLE & 4-CORNER TOUCH RESIZABLE ELEMENT (Incl. Tables)  */
+/* 5. CANVA-GRADE FREE ELEMENT (Zoom-Aware 1:1 Touch Drag & 4-Corner Resize) */
 /* ========================================================================= */
 export function FreeCanvasElement({
   el,
@@ -516,7 +556,11 @@ export function FreeCanvasElement({
     if (editingText) return;
     e.preventDefault();
     e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
     onSelect();
+
+    const scale = getCanvasScale(target);
     const startX = e.clientX;
     const startY = e.clientY;
     const initX = el.x;
@@ -524,23 +568,30 @@ export function FreeCanvasElement({
 
     const onMove = (ev: PointerEvent) => {
       onChange({
-        x: Math.max(0, Math.round(initX + (ev.clientX - startX))),
-        y: Math.max(0, Math.round(initY + (ev.clientY - startY))),
+        x: Math.max(0, Math.round(initX + (ev.clientX - startX) / scale)),
+        y: Math.max(0, Math.round(initY + (ev.clientY - startY) / scale)),
       });
     };
 
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+    const onUp = (ev: PointerEvent) => {
+      try {
+        target.releasePointerCapture(ev.pointerId);
+      } catch {}
+      target.removeEventListener("pointermove", onMove);
+      target.removeEventListener("pointerup", onUp);
     };
 
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    target.addEventListener("pointermove", onMove);
+    target.addEventListener("pointerup", onUp);
   };
 
   const startResize = (e: React.PointerEvent, corner: "nw" | "ne" | "sw" | "se") => {
     e.preventDefault();
     e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+
+    const scale = getCanvasScale(target);
     const startX = e.clientX;
     const startY = e.clientY;
     const initW = el.width;
@@ -549,10 +600,10 @@ export function FreeCanvasElement({
     const initY = el.y;
 
     const onMove = (ev: PointerEvent) => {
-      const dx = ev.clientX - startX;
-      const dy = ev.clientY - startY;
-      const newW = corner.includes("e") ? Math.max(40, initW + dx) : Math.max(40, initW - dx);
-      const newH = corner.includes("s") ? Math.max(20, initH + dy) : Math.max(20, initH - dy);
+      const dx = (ev.clientX - startX) / scale;
+      const dy = (ev.clientY - startY) / scale;
+      const newW = corner.includes("e") ? Math.max(60, initW + dx) : Math.max(60, initW - dx);
+      const newH = corner.includes("s") ? Math.max(24, initH + dy) : Math.max(24, initH - dy);
       const newX = corner.includes("w") ? initX + (initW - newW) : initX;
       const newY = corner.includes("n") ? initY + (initH - newH) : initY;
       onChange({
@@ -563,13 +614,16 @@ export function FreeCanvasElement({
       });
     };
 
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+    const onUp = (ev: PointerEvent) => {
+      try {
+        target.releasePointerCapture(ev.pointerId);
+      } catch {}
+      target.removeEventListener("pointermove", onMove);
+      target.removeEventListener("pointerup", onUp);
     };
 
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    target.addEventListener("pointermove", onMove);
+    target.addEventListener("pointerup", onUp);
   };
 
   return (
@@ -600,35 +654,34 @@ export function FreeCanvasElement({
       }}
       className={`group select-none ${
         el.type === "table" ? "" : editingText ? "cursor-text touch-none" : "cursor-move touch-none"
-      } ${selected ? "ring-2 ring-blue-500" : "hover:ring-1 hover:ring-blue-400/80"}`}
+      } ${selected ? "ring-2 ring-blue-600" : "hover:ring-1 hover:ring-blue-400/80"}`}
     >
+      {/* Persistent Touch Action Pill Bar Whenever Selected */}
       {selected && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="no-print -top-9 left-0 absolute bg-slate-900 text-white rounded-md shadow-lg px-2.5 py-1 flex items-center gap-2.5 text-[11px] whitespace-nowrap z-50"
+          className="no-print -top-10 left-0 absolute bg-slate-900 text-white rounded-full shadow-xl px-3 py-1.5 flex items-center gap-3 text-xs whitespace-nowrap z-50 border border-slate-700"
         >
-          {el.type === "table" ? (
+          <button
+            type="button"
+            onPointerDown={startDrag}
+            className="touch-none select-none cursor-grab active:cursor-grabbing flex items-center gap-1.5 text-emerald-400 font-bold"
+          >
+            <GripHorizontal className="w-4 h-4" /> Drag
+          </button>
+          {(el.type === "text" || el.type === "badge") && (
             <button
               type="button"
-              onPointerDown={startDrag}
-              className="touch-none cursor-grab active:cursor-grabbing flex items-center gap-1 text-emerald-400 font-bold"
+              onClick={() => setEditingText(!editingText)}
+              className="text-blue-300 font-semibold underline"
             >
-              <GripHorizontal className="w-3.5 h-3.5" /> Drag Table
-            </button>
-          ) : (
-            <span className="font-mono text-slate-300">
-              {el.width}×{el.height}
-            </span>
-          )}
-          {(el.type === "text" || el.type === "badge") && (
-            <button onClick={() => setEditingText(!editingText)} className="text-blue-300 underline">
               {editingText ? "Done" : "Edit"}
             </button>
           )}
-          <button onClick={onDuplicate} className="hover:text-blue-300" title="Duplicate">
+          <button type="button" onClick={onDuplicate} className="hover:text-blue-300" title="Duplicate">
             <Copy className="w-3.5 h-3.5" />
           </button>
-          <button onClick={onDelete} className="hover:text-red-400" title="Delete">
+          <button type="button" onClick={onDelete} className="hover:text-red-400" title="Delete">
             <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -665,16 +718,6 @@ export function FreeCanvasElement({
 
       {el.type === "table" && el.tableData && (
         <div className="w-full">
-          <div
-            onPointerDown={startDrag}
-            title="Drag table anywhere"
-            className="no-print touch-none cursor-grab active:cursor-grabbing h-4 bg-slate-800/90 text-white text-[9px] font-semibold px-2 rounded-t flex items-center justify-between opacity-0 group-hover:opacity-100 transition-opacity"
-          >
-            <span className="flex items-center gap-1">
-              <GripHorizontal className="w-3 h-3" /> Drag Table
-            </span>
-            <span>Click cells for =formulas</span>
-          </div>
           <UniversalSpreadsheetTable
             table={el.tableData}
             onChange={(nextTable) => onChange({ tableData: nextTable })}
@@ -689,17 +732,17 @@ export function FreeCanvasElement({
       {(["nw", "ne", "sw", "se"] as const).map((corner) => {
         const pos =
           corner === "nw"
-            ? "-top-2.5 -left-2.5 cursor-nwse-resize"
+            ? "-top-3 -left-3 cursor-nwse-resize"
             : corner === "ne"
-            ? "-top-2.5 -right-2.5 cursor-nesw-resize"
+            ? "-top-3 -right-3 cursor-nesw-resize"
             : corner === "sw"
-            ? "-bottom-2.5 -left-2.5 cursor-nesw-resize"
-            : "-bottom-2.5 -right-2.5 cursor-nwse-resize";
+            ? "-bottom-3 -left-3 cursor-nesw-resize"
+            : "-bottom-3 -right-3 cursor-nwse-resize";
         return (
           <div
             key={corner}
             onPointerDown={(e) => startResize(e, corner)}
-            className={`no-print touch-none absolute w-5 h-5 md:w-3.5 md:h-3.5 bg-white border-2 border-blue-600 rounded-full shadow transition-opacity ${pos} ${
+            className={`no-print touch-none absolute w-6 h-6 md:w-4 md:h-4 bg-white border-2 border-blue-600 rounded-full shadow-md transition-opacity ${pos} ${
               selected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
             }`}
           />
