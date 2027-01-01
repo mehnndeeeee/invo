@@ -29,6 +29,7 @@ import {
   Minus,
   Eye,
   Pencil,
+  ClipboardPaste,
 } from "lucide-react";
 import {
   TemplateType,
@@ -48,6 +49,7 @@ export default function IndustrialInvoiceStudio() {
   const [savedVault, setSavedVault] = useState<InvoiceData[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [isDraggingLogo, setIsDraggingLogo] = useState(false);
+  const [isDraggingCanvas, setIsDraggingCanvas] = useState(false);
   const [activeTab, setActiveTab] = useState<"design" | "elements" | "calc" | "vault">("design");
   const [selectedBlock, setSelectedBlock] = useState<string | null>(null);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
@@ -57,14 +59,14 @@ export default function IndustrialInvoiceStudio() {
 
   const notify = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 2400);
+    setTimeout(() => setToast(null), 2600);
   };
 
   useEffect(() => {
     try {
-      const current = localStorage.getItem("invoice_studio_tsw_v1");
+      const current = localStorage.getItem("invoice_studio_tsw_v2");
       if (current) setData({ ...DEFAULT_DATA, ...JSON.parse(current) });
-      const vault = localStorage.getItem("invoice_studio_vault_tsw_v1");
+      const vault = localStorage.getItem("invoice_studio_vault_tsw_v2");
       if (vault) setSavedVault(JSON.parse(vault));
     } catch {}
     setLoaded(true);
@@ -72,7 +74,7 @@ export default function IndustrialInvoiceStudio() {
 
   useEffect(() => {
     if (loaded) {
-      localStorage.setItem("invoice_studio_tsw_v1", JSON.stringify(data));
+      localStorage.setItem("invoice_studio_tsw_v2", JSON.stringify(data));
     }
   }, [data, loaded]);
 
@@ -124,12 +126,20 @@ export default function IndustrialInvoiceStudio() {
     }));
   };
 
+  const resetSingleBlockOffset = (blockKey: string) => {
+    setData((prev) => {
+      const nextOffsets = { ...(prev.blockOffsets || {}) };
+      delete nextOffsets[blockKey];
+      return { ...prev, blockOffsets: nextOffsets };
+    });
+  };
+
   const processLogoFile = useCallback((file: File | null | undefined) => {
     if (!file || !file.type.startsWith("image/")) return;
     const reader = new FileReader();
     reader.onloadend = () => {
       setData((prev) => ({ ...prev, logo: reader.result as string }));
-      notify("Logo updated — drag its 4 corners to resize!");
+      notify("Logo added — drag to move, pull 4 corners to resize!");
     };
     reader.readAsDataURL(file);
   }, []);
@@ -157,6 +167,7 @@ export default function IndustrialInvoiceStudio() {
     reader.readAsDataURL(file);
   }, []);
 
+  // Desktop Ctrl+V / Cmd+V Paste Listener
   useEffect(() => {
     const handlePaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
@@ -175,6 +186,52 @@ export default function IndustrialInvoiceStudio() {
     return () => window.removeEventListener("paste", handlePaste);
   }, [data.logo, processLogoFile, addFreeImageFile]);
 
+  // Universal Touch / iPad / iPhone / Desktop Clipboard Button
+  const handleUniversalClipboardPaste = async () => {
+    try {
+      if (!navigator.clipboard?.read) {
+        notify("Tap & hold any text box to Paste, or use + Image");
+        return;
+      }
+      const clipboardItems = await navigator.clipboard.read();
+      for (const item of clipboardItems) {
+        const imageType = item.types.find((t) => t.startsWith("image/"));
+        if (imageType) {
+          const blob = await item.getType(imageType);
+          const file = new File([blob], "pasted-image.png", { type: imageType });
+          if (!data.logo) processLogoFile(file);
+          else addFreeImageFile(file);
+          return;
+        }
+        if (item.types.includes("text/plain")) {
+          const blob = await item.getType("text/plain");
+          const text = await blob.text();
+          if (text.trim()) {
+            const el: CanvasElement = {
+              id: crypto.randomUUID(),
+              type: "text",
+              x: 200,
+              y: 240,
+              width: 260,
+              height: 44,
+              content: text,
+              fontFamily: data.globalFont,
+              fontSize: 13,
+              color: "#0f172a",
+            };
+            setData((prev) => ({ ...prev, freeElements: [...prev.freeElements, el] }));
+            setSelectedElementId(el.id);
+            notify("Pasted text box onto invoice!");
+            return;
+          }
+        }
+      }
+      notify("Clipboard is empty");
+    } catch {
+      notify("Tap & hold any text field to Paste, or tap + Image");
+    }
+  };
+
   const addFreeText = () => {
     const el: CanvasElement = {
       id: crypto.randomUUID(),
@@ -183,7 +240,7 @@ export default function IndustrialInvoiceStudio() {
       y: 260,
       width: 240,
       height: 44,
-      content: "<b>Double-click to edit text</b><br>Drag anywhere on invoice",
+      content: "<b>Double-tap to edit text</b><br>Drag anywhere on invoice",
       fontFamily: data.globalFont,
       fontSize: 13,
       color: "#0f172a",
@@ -401,7 +458,7 @@ export default function IndustrialInvoiceStudio() {
     const entry = { ...data, id: crypto.randomUUID() };
     const updated = [entry, ...savedVault];
     setSavedVault(updated);
-    localStorage.setItem("invoice_studio_vault_tsw_v1", JSON.stringify(updated));
+    localStorage.setItem("invoice_studio_vault_tsw_v2", JSON.stringify(updated));
     notify("Saved snapshot to Vault");
   };
 
@@ -433,6 +490,7 @@ export default function IndustrialInvoiceStudio() {
 
   const activeFreeElement = data.freeElements.find((e) => e.id === selectedElementId) || null;
   const activeBlockOverride = selectedBlock ? data.textStyles?.[selectedBlock] || {} : {};
+  const hasBlockOffset = selectedBlock && Boolean(data.blockOffsets?.[selectedBlock]);
 
   return (
     <div className="min-h-screen bg-slate-200/90 text-slate-900 flex flex-col lg:flex-row">
@@ -571,14 +629,24 @@ export default function IndustrialInvoiceStudio() {
             <div className="bg-blue-50/90 border-b border-blue-200 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-blue-800 flex items-center gap-1">
-                  <Type className="w-3 h-3" /> Selected Text Style ({selectedBlock})
+                  <Type className="w-3 h-3" /> Selected Field ({selectedBlock})
                 </span>
-                <button
-                  onClick={() => setSelectedBlock(null)}
-                  className="text-blue-600 hover:text-blue-900"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-2">
+                  {hasBlockOffset && (
+                    <button
+                      onClick={() => resetSingleBlockOffset(selectedBlock)}
+                      className="text-[10px] text-blue-700 underline font-semibold"
+                    >
+                      Snap Back
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setSelectedBlock(null)}
+                    className="text-blue-600 hover:text-blue-900"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-12 gap-2">
                 <select
@@ -840,7 +908,7 @@ export default function IndustrialInvoiceStudio() {
 
                 <section className="space-y-2.5 border-t pt-4">
                   <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Company Logo (Pull 4 Corners on Sheet to Resize)
+                    Company Logo (Drag to Move • Pull 4 Corners to Resize)
                   </label>
                   <div
                     onDragOver={(e) => {
@@ -875,7 +943,7 @@ export default function IndustrialInvoiceStudio() {
                               {data.logoWidth} × {data.logoHeight}px
                             </p>
                             <p className="text-[10px] text-slate-400">
-                              Drag corner handles on invoice to resize
+                              Drag logo or corners directly on sheet
                             </p>
                           </div>
                         </div>
@@ -890,7 +958,7 @@ export default function IndustrialInvoiceStudio() {
                       <label className="cursor-pointer flex flex-col items-center py-1 space-y-1">
                         <Upload className="w-4 h-4 text-slate-500" />
                         <span className="text-xs text-slate-600">
-                          <b className="underline">Browse</b>, drop logo, or{" "}
+                          <b className="underline">Browse</b>, drop image anywhere, or{" "}
                           <kbd className="px-1 py-0.5 text-[10px] bg-white border rounded">Ctrl+V</kbd>
                         </span>
                         <input
@@ -908,16 +976,37 @@ export default function IndustrialInvoiceStudio() {
 
             {activeTab === "elements" && (
               <section className="space-y-4">
-                <div>
-                  <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Add Draggable & 4-Corner Resizable Elements
-                  </h2>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Touch or drag anywhere • Pull any corner handle to resize
-                  </p>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Universal Elements & Touch Clipboard
+                    </h2>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Every text field & element on sheet is draggable
+                    </p>
+                  </div>
+                  {Object.keys(data.blockOffsets || {}).length > 0 && (
+                    <button
+                      onClick={() => {
+                        updateField("blockOffsets", {});
+                        notify("All moved fields snapped back to grid");
+                      }}
+                      className="text-[11px] text-blue-600 font-semibold hover:underline"
+                    >
+                      Reset Positions
+                    </button>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    onClick={handleUniversalClipboardPaste}
+                    className="col-span-2 p-3 border-2 border-dashed border-blue-300 bg-blue-50/50 rounded-xl hover:bg-blue-50 flex items-center justify-center gap-2 text-xs font-bold text-blue-700"
+                  >
+                    <ClipboardPaste className="w-4 h-4" />
+                    Paste Image or Text from Clipboard (iPad / Phone / PC)
+                  </button>
+
                   <button
                     onClick={addFreeText}
                     className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700"
@@ -1324,7 +1413,7 @@ export default function IndustrialInvoiceStudio() {
                               const filtered = savedVault.filter((v) => v.id !== inv.id);
                               setSavedVault(filtered);
                               localStorage.setItem(
-                                "invoice_studio_vault_tsw_v1",
+                                "invoice_studio_vault_tsw_v2",
                                 JSON.stringify(filtered)
                               );
                             }}
@@ -1362,8 +1451,26 @@ export default function IndustrialInvoiceStudio() {
         </div>
       )}
 
-      {/* RIGHT CANVAS: AUTO-SCALES ON IPHONE & IPAD, 1:1 ON DESKTOP */}
-      <main className="flex-1 p-3 md:p-10 flex flex-col items-center overflow-x-hidden overflow-y-auto">
+      {/* RIGHT CANVAS: FULL-SHEET DRAG & DROP + IPHONE/IPAD AUTO-SCALE */}
+      <main
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDraggingCanvas(true);
+        }}
+        onDragLeave={() => setIsDraggingCanvas(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingCanvas(false);
+          const f = e.dataTransfer.files?.[0];
+          if (f && f.type.startsWith("image/")) {
+            if (!data.logo) processLogoFile(f);
+            else addFreeImageFile(f);
+          }
+        }}
+        className={`flex-1 p-3 md:p-10 flex flex-col items-center overflow-x-hidden overflow-y-auto transition-colors ${
+          isDraggingCanvas ? "bg-blue-100/80" : ""
+        }`}
+      >
         <div className="w-full flex justify-center origin-top scale-[0.45] sm:scale-[0.78] md:scale-100 h-[490px] sm:h-[840px] md:h-auto print:transform-none print:h-auto">
           <CanvaInvoiceSheet
             data={data}

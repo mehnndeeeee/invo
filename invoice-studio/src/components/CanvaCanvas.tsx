@@ -1,14 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
-import {
-  Plus,
-  Trash2,
-  ArrowUp,
-  ArrowDown,
-  GripVertical,
-  Copy,
-} from "lucide-react";
+import React from "react";
+import { Plus, Trash2, ArrowUp, ArrowDown, GripVertical } from "lucide-react";
 import {
   InvoiceData,
   SectionId,
@@ -17,388 +10,12 @@ import {
   CanvasElement,
   DEFAULT_LABELS,
 } from "@/lib/invoice-engine";
-
-export function StyledEditable({
-  blockKey,
-  html,
-  onChange,
-  data,
-  selectedBlock,
-  onSelectBlock,
-  className = "",
-  style,
-  darkBg = false,
-  placeholder = "Click to edit...",
-}: {
-  blockKey: string;
-  html: string;
-  onChange: (val: string) => void;
-  data: InvoiceData;
-  selectedBlock: string | null;
-  onSelectBlock: (key: string) => void;
-  className?: string;
-  style?: React.CSSProperties;
-  darkBg?: boolean;
-  placeholder?: string;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [focused, setFocused] = useState(false);
-
-  useEffect(() => {
-    if (ref.current && !focused && ref.current.innerHTML !== html) {
-      ref.current.innerHTML = html;
-    }
-  }, [html, focused]);
-
-  const override = data.textStyles?.[blockKey] || {};
-  const isSelected = selectedBlock === blockKey;
-
-  const mergedStyle: React.CSSProperties = {
-    ...style,
-    ...(override.fontFamily ? { fontFamily: override.fontFamily } : {}),
-    ...(override.fontSize ? { fontSize: `${override.fontSize}px` } : {}),
-    ...(override.color ? { color: override.color } : {}),
-    ...(override.letterSpacing !== undefined
-      ? { letterSpacing: `${override.letterSpacing / 100}em` }
-      : {}),
-  };
-
-  return (
-    <div
-      ref={ref}
-      contentEditable
-      suppressContentEditableWarning
-      data-placeholder={placeholder}
-      onClick={(e) => {
-        e.stopPropagation();
-        onSelectBlock(blockKey);
-      }}
-      onFocus={() => {
-        setFocused(true);
-        onSelectBlock(blockKey);
-      }}
-      onBlur={(e) => {
-        setFocused(false);
-        onChange(e.currentTarget.innerHTML);
-      }}
-      style={mergedStyle}
-      className={`outline-none rounded px-1 -mx-1 transition-all empty:before:content-[attr(data-placeholder)] empty:before:opacity-40 empty:before:italic ${
-        isSelected
-          ? darkBg
-            ? "ring-2 ring-white bg-white/15"
-            : "ring-2 ring-blue-500 bg-blue-50/40"
-          : darkBg
-          ? "hover:bg-white/15"
-          : "hover:bg-blue-50/60"
-      } ${className}`}
-    />
-  );
-}
-
-export function EditableNumber({
-  value,
-  onChange,
-  formatDisplay,
-  className = "",
-}: {
-  value: number;
-  onChange: (val: number) => void;
-  formatDisplay: (val: number) => string;
-  className?: string;
-}) {
-  const [editing, setEditing] = useState(false);
-
-  if (editing) {
-    return (
-      <input
-        autoFocus
-        type="number"
-        step="any"
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        onBlur={() => setEditing(false)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") setEditing(false);
-        }}
-        className={`w-24 text-right bg-blue-50 outline-none ring-2 ring-blue-500 rounded px-1 font-inherit text-inherit ${className}`}
-      />
-    );
-  }
-
-  return (
-    <span
-      onClick={(e) => {
-        e.stopPropagation();
-        setEditing(true);
-      }}
-      title="Tap or click to edit number"
-      className={`cursor-text rounded px-1 -mx-1 hover:bg-blue-50 hover:ring-1 hover:ring-blue-400 transition-colors inline-block ${className}`}
-    >
-      {formatDisplay(value)}
-    </span>
-  );
-}
-
-function ResizableLogoBox({
-  src,
-  width,
-  height,
-  onResize,
-  selected,
-  onSelect,
-}: {
-  src: string;
-  width: number;
-  height: number;
-  onResize: (w: number, h: number) => void;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  const startResize = (e: React.PointerEvent, corner: "nw" | "ne" | "sw" | "se") => {
-    e.preventDefault();
-    e.stopPropagation();
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const initW = width;
-    const initH = height;
-
-    const onMove = (ev: PointerEvent) => {
-      const dx = ev.clientX - startX;
-      const dy = ev.clientY - startY;
-      const newW = corner.includes("e") ? Math.max(32, initW + dx) : Math.max(32, initW - dx);
-      const newH = corner.includes("s") ? Math.max(24, initH + dy) : Math.max(24, initH - dy);
-      onResize(Math.round(newW), Math.round(newH));
-    };
-
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  };
-
-  return (
-    <div
-      onClick={(e) => {
-        e.stopPropagation();
-        onSelect();
-      }}
-      style={{ width: `${width}px`, height: `${height}px` }}
-      className={`relative group select-none inline-block touch-none ${
-        selected ? "ring-2 ring-blue-500" : "hover:ring-1 hover:ring-blue-400/70"
-      }`}
-    >
-      <img src={src} alt="Logo" className="w-full h-full object-contain pointer-events-none" />
-      {(["nw", "ne", "sw", "se"] as const).map((corner) => {
-        const pos =
-          corner === "nw"
-            ? "-top-2 -left-2 cursor-nwse-resize"
-            : corner === "ne"
-            ? "-top-2 -right-2 cursor-nesw-resize"
-            : corner === "sw"
-            ? "-bottom-2 -left-2 cursor-nesw-resize"
-            : "-bottom-2 -right-2 cursor-nwse-resize";
-        return (
-          <div
-            key={corner}
-            onPointerDown={(e) => startResize(e, corner)}
-            className={`no-print touch-none absolute w-4 h-4 md:w-3 md:h-3 bg-white border-2 border-blue-600 rounded-full shadow-sm transition-opacity ${pos} ${
-              selected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-            }`}
-          />
-        );
-      })}
-      {selected && (
-        <div className="no-print -top-6 left-0 absolute bg-blue-600 text-white text-[10px] font-mono px-1.5 py-0.5 rounded shadow whitespace-nowrap">
-          {width} × {height}px
-        </div>
-      )}
-    </div>
-  );
-}
-
-function FreeCanvasElement({
-  el,
-  selected,
-  onSelect,
-  onChange,
-  onDelete,
-  onDuplicate,
-}: {
-  el: CanvasElement;
-  selected: boolean;
-  onSelect: () => void;
-  onChange: (patch: Partial<CanvasElement>) => void;
-  onDelete: () => void;
-  onDuplicate: () => void;
-}) {
-  const [editingText, setEditingText] = useState(false);
-
-  const startDrag = (e: React.PointerEvent) => {
-    if (editingText) return;
-    e.preventDefault();
-    e.stopPropagation();
-    onSelect();
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const initX = el.x;
-    const initY = el.y;
-
-    const onMove = (ev: PointerEvent) => {
-      onChange({
-        x: Math.max(0, Math.round(initX + (ev.clientX - startX))),
-        y: Math.max(0, Math.round(initY + (ev.clientY - startY))),
-      });
-    };
-
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  };
-
-  const startResize = (e: React.PointerEvent, corner: "nw" | "ne" | "sw" | "se") => {
-    e.preventDefault();
-    e.stopPropagation();
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const initW = el.width;
-    const initH = el.height;
-    const initX = el.x;
-    const initY = el.y;
-
-    const onMove = (ev: PointerEvent) => {
-      const dx = ev.clientX - startX;
-      const dy = ev.clientY - startY;
-      const newW = corner.includes("e") ? Math.max(40, initW + dx) : Math.max(40, initW - dx);
-      const newH = corner.includes("s") ? Math.max(20, initH + dy) : Math.max(20, initH - dy);
-      const newX = corner.includes("w") ? initX + (initW - newW) : initX;
-      const newY = corner.includes("n") ? initY + (initH - newH) : initY;
-      onChange({
-        x: Math.max(0, Math.round(newX)),
-        y: Math.max(0, Math.round(newY)),
-        width: Math.round(newW),
-        height: Math.round(newH),
-      });
-    };
-
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-    };
-
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  };
-
-  return (
-    <div
-      onPointerDown={startDrag}
-      onClick={(e) => {
-        e.stopPropagation();
-        onSelect();
-      }}
-      onDoubleClick={(e) => {
-        e.stopPropagation();
-        if (el.type === "text" || el.type === "badge") setEditingText(true);
-      }}
-      style={{
-        position: "absolute",
-        left: `${el.x}px`,
-        top: `${el.y}px`,
-        width: `${el.width}px`,
-        height: el.type === "text" ? "auto" : `${el.height}px`,
-        minHeight: `${el.height}px`,
-        fontFamily: el.fontFamily,
-        fontSize: `${el.fontSize}px`,
-        color: el.color,
-        backgroundColor: el.bgColor || "transparent",
-        borderRadius: `${el.borderRadius || 0}px`,
-        opacity: el.opacity ?? 1,
-        zIndex: selected ? 40 : 25,
-      }}
-      className={`group select-none touch-none ${
-        editingText ? "cursor-text" : "cursor-move"
-      } ${selected ? "ring-2 ring-blue-500" : "hover:ring-1 hover:ring-blue-400/80"}`}
-    >
-      {selected && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="no-print -top-9 left-0 absolute bg-slate-900 text-white rounded-md shadow-lg px-2.5 py-1 flex items-center gap-2.5 text-[11px] whitespace-nowrap"
-        >
-          <span className="font-mono text-slate-300">
-            {el.width}×{el.height}
-          </span>
-          {(el.type === "text" || el.type === "badge") && (
-            <button onClick={() => setEditingText(!editingText)} className="text-blue-300 underline">
-              {editingText ? "Done" : "Edit"}
-            </button>
-          )}
-          <button onClick={onDuplicate} className="hover:text-blue-300" title="Duplicate">
-            <Copy className="w-3.5 h-3.5" />
-          </button>
-          <button onClick={onDelete} className="hover:text-red-400" title="Delete">
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {el.type === "image" && (
-        <img
-          src={el.content}
-          alt="Canvas Element"
-          className="w-full h-full object-contain pointer-events-none"
-        />
-      )}
-
-      {(el.type === "text" || el.type === "badge") && (
-        <div
-          contentEditable={editingText}
-          suppressContentEditableWarning
-          onBlur={(e) => {
-            setEditingText(false);
-            onChange({ content: e.currentTarget.innerHTML });
-          }}
-          dangerouslySetInnerHTML={{ __html: el.content }}
-          className={`w-full h-full outline-none px-2 py-1 ${
-            el.type === "badge"
-              ? "flex items-center justify-center font-bold tracking-wider uppercase"
-              : ""
-          }`}
-        />
-      )}
-
-      {el.type === "divider" && (
-        <div className="w-full h-full" style={{ backgroundColor: el.color }} />
-      )}
-
-      {(["nw", "ne", "sw", "se"] as const).map((corner) => {
-        const pos =
-          corner === "nw"
-            ? "-top-2 -left-2 cursor-nwse-resize"
-            : corner === "ne"
-            ? "-top-2 -right-2 cursor-nesw-resize"
-            : corner === "sw"
-            ? "-bottom-2 -left-2 cursor-nesw-resize"
-            : "-bottom-2 -right-2 cursor-nwse-resize";
-        return (
-          <div
-            key={corner}
-            onPointerDown={(e) => startResize(e, corner)}
-            className={`no-print touch-none absolute w-4 h-4 md:w-3 md:h-3 bg-white border-2 border-blue-600 rounded-full shadow transition-opacity ${pos} ${
-              selected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-            }`}
-          />
-        );
-      })}
-    </div>
-  );
-}
+import {
+  StyledEditable,
+  EditableNumber,
+  ResizableLogoBox,
+  FreeCanvasElement,
+} from "./CanvaPrimitives";
 
 interface CanvaCanvasProps {
   data: InvoiceData;
@@ -455,6 +72,10 @@ export function CanvaInvoiceSheet({
   const selectTextBlock = (key: string) => {
     onSelectElementId(null);
     onSelectBlock(key);
+  };
+
+  const moveBlock = (key: string, pos: { x: number; y: number }) => {
+    updateField("blockOffsets", { ...(data.blockOffsets || {}), [key]: pos });
   };
 
   const moveSection = (index: number, dir: -1 | 1) => {
@@ -525,6 +146,7 @@ export function CanvaInvoiceSheet({
                   data={data}
                   selectedBlock={selectedBlock}
                   onSelectBlock={selectTextBlock}
+                  onMoveBlock={moveBlock}
                   className="font-black tracking-tight uppercase leading-none"
                   style={{ fontSize: "34px", color: data.accentColor }}
                 />
@@ -538,6 +160,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="font-bold"
                       style={{ color: data.accentColor }}
                     />
@@ -548,6 +171,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="font-medium text-slate-800"
                     />
                   </div>
@@ -560,6 +184,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="font-bold"
                       style={{ color: data.accentColor }}
                     />
@@ -572,6 +197,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="font-medium text-slate-800"
                     />
                   </div>
@@ -584,6 +210,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="font-bold"
                       style={{ color: data.accentColor }}
                     />
@@ -594,6 +221,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="font-medium text-slate-800"
                     />
                   </div>
@@ -606,6 +234,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="font-bold"
                       style={{ color: data.accentColor }}
                     />
@@ -616,6 +245,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="font-semibold text-slate-900"
                     />
                   </div>
@@ -628,6 +258,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="font-bold"
                       style={{ color: data.accentColor }}
                     />
@@ -638,6 +269,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="text-slate-800"
                     />
                   </div>
@@ -646,7 +278,24 @@ export function CanvaInvoiceSheet({
 
               <div className="col-span-7 flex flex-col items-center text-center pt-1">
                 <div className="flex items-center justify-center gap-3.5">
-                  {data.logo && (<ResizableLogoBox src={data.logo} width={data.logoWidth || 112} height={data.logoHeight || 54} onResize={(w, h) => { updateField("logoWidth", w); updateField("logoHeight", h); }} selected={selectedBlock === "logo"} onSelect={() => { onSelectElementId(null); onSelectBlock("logo"); }} />)}
+                  {data.logo && (
+                    <ResizableLogoBox
+                      src={data.logo}
+                      width={data.logoWidth || 112}
+                      height={data.logoHeight || 54}
+                      offset={data.blockOffsets?.logo || { x: 0, y: 0 }}
+                      onMove={(pos) => moveBlock("logo", pos)}
+                      onResize={(w, h) => {
+                        updateField("logoWidth", w);
+                        updateField("logoHeight", h);
+                      }}
+                      selected={selectedBlock === "logo"}
+                      onSelect={() => {
+                        onSelectElementId(null);
+                        onSelectBlock("logo");
+                      }}
+                    />
+                  )}
 
                   <div className="text-left">
                     <StyledEditable
@@ -656,6 +305,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="font-extrabold tracking-tight leading-tight"
                       style={{ fontSize: "21px", color: data.accentColor }}
                     />
@@ -666,6 +316,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="text-slate-700 leading-snug mt-0.5"
                       style={{ fontSize: "9.5px" }}
                     />
@@ -681,6 +332,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="font-bold"
                       style={{ color: data.accentColor }}
                     />
@@ -691,6 +343,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="text-slate-800"
                     />
                   </div>
@@ -702,6 +355,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="font-bold"
                       style={{ color: data.accentColor }}
                     />
@@ -712,6 +366,7 @@ export function CanvaInvoiceSheet({
                       data={data}
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
+                      onMoveBlock={moveBlock}
                       className="text-slate-800"
                     />
                   </div>
@@ -727,6 +382,7 @@ export function CanvaInvoiceSheet({
                 data={data}
                 selectedBlock={selectedBlock}
                 onSelectBlock={selectTextBlock}
+                onMoveBlock={moveBlock}
                 className="font-extrabold tracking-wide uppercase"
                 style={{ fontSize: "9.5px", color: data.accentColor }}
               />
@@ -747,6 +403,7 @@ export function CanvaInvoiceSheet({
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
                       darkBg
+                      movable={false}
                     />
                   </th>
                   <th className="py-2 px-3 text-left font-bold border border-slate-400">
@@ -758,6 +415,7 @@ export function CanvaInvoiceSheet({
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
                       darkBg
+                      movable={false}
                     />
                   </th>
                   <th className="py-2 px-2.5 text-center w-20 font-bold border border-slate-400">
@@ -769,6 +427,7 @@ export function CanvaInvoiceSheet({
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
                       darkBg
+                      movable={false}
                     />
                   </th>
                   <th className="py-2 px-3 text-right w-28 font-bold border border-slate-400">
@@ -780,6 +439,7 @@ export function CanvaInvoiceSheet({
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
                       darkBg
+                      movable={false}
                     />
                   </th>
                   <th className="py-2 px-3 text-right w-32 font-bold border border-slate-400">
@@ -791,6 +451,7 @@ export function CanvaInvoiceSheet({
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
                       darkBg
+                      movable={false}
                     />
                   </th>
                   <th className="no-print w-12 bg-white"></th>
@@ -813,6 +474,7 @@ export function CanvaInvoiceSheet({
                         data={data}
                         selectedBlock={selectedBlock}
                         onSelectBlock={selectTextBlock}
+                        movable={false}
                       />
                     </td>
                     <td className="py-2 px-2.5 text-center text-slate-800 border border-slate-400">
@@ -862,7 +524,7 @@ export function CanvaInvoiceSheet({
           {/* TSW FOOTER & TOTALS */}
           <div className="grid grid-cols-12 gap-5 items-start pt-1">
             <div className="col-span-6 space-y-5 text-center px-2 pt-1">
-              <div className="space-y-1">
+              <div className="space-y-1 flex flex-col items-center">
                 <StyledEditable
                   blockKey="paymentHeading"
                   html={labels.paymentHeading}
@@ -870,6 +532,7 @@ export function CanvaInvoiceSheet({
                   data={data}
                   selectedBlock={selectedBlock}
                   onSelectBlock={selectTextBlock}
+                  onMoveBlock={moveBlock}
                   className="font-extrabold italic"
                   style={{ fontSize: "13px", color: data.accentColor }}
                 />
@@ -880,6 +543,7 @@ export function CanvaInvoiceSheet({
                   data={data}
                   selectedBlock={selectedBlock}
                   onSelectBlock={selectTextBlock}
+                  onMoveBlock={moveBlock}
                   className="text-slate-900 leading-relaxed"
                   style={{ fontSize: "12px" }}
                 />
@@ -892,6 +556,7 @@ export function CanvaInvoiceSheet({
                 data={data}
                 selectedBlock={selectedBlock}
                 onSelectBlock={selectTextBlock}
+                onMoveBlock={moveBlock}
                 className="font-extrabold italic leading-snug pt-2"
                 style={{ fontSize: "12.5px", color: data.accentColor }}
               />
@@ -912,6 +577,7 @@ export function CanvaInvoiceSheet({
                         data={data}
                         selectedBlock={selectedBlock}
                         onSelectBlock={selectTextBlock}
+                        movable={false}
                       />
                     </td>
                     <td className="py-1.5 px-3 text-right font-semibold text-slate-900 border border-slate-400 w-32">
@@ -943,6 +609,7 @@ export function CanvaInvoiceSheet({
                         selectedBlock={selectedBlock}
                         onSelectBlock={selectTextBlock}
                         darkBg
+                        movable={false}
                       />
                     </td>
                     <td className="py-2 px-3 text-right font-extrabold border border-slate-400">
@@ -1001,6 +668,7 @@ export function CanvaInvoiceSheet({
                         selectedBlock={selectedBlock}
                         onSelectBlock={selectTextBlock}
                         darkBg
+                        movable={false}
                       />
                     </td>
                     <td className="py-2 px-3 text-right font-extrabold border border-slate-400">
@@ -1077,6 +745,8 @@ export function CanvaInvoiceSheet({
                     src={data.logo}
                     width={data.logoWidth || 120}
                     height={data.logoHeight || 54}
+                    offset={data.blockOffsets?.logo || { x: 0, y: 0 }}
+                    onMove={(pos) => moveBlock("logo", pos)}
                     onResize={(w, h) => {
                       updateField("logoWidth", w);
                       updateField("logoHeight", h);
@@ -1097,6 +767,7 @@ export function CanvaInvoiceSheet({
                 data={data}
                 selectedBlock={selectedBlock}
                 onSelectBlock={selectTextBlock}
+                onMoveBlock={moveBlock}
                 darkBg={isClassic}
                 className="font-bold tracking-tight"
                 style={{ fontSize: "21px", color: isClassic ? "#ffffff" : data.accentColor }}
@@ -1109,6 +780,7 @@ export function CanvaInvoiceSheet({
                 data={data}
                 selectedBlock={selectedBlock}
                 onSelectBlock={selectTextBlock}
+                onMoveBlock={moveBlock}
                 darkBg={isClassic}
                 className="opacity-75 leading-relaxed pt-0.5"
                 style={{ fontSize: "11px" }}
@@ -1123,6 +795,7 @@ export function CanvaInvoiceSheet({
                 data={data}
                 selectedBlock={selectedBlock}
                 onSelectBlock={selectTextBlock}
+                onMoveBlock={moveBlock}
                 darkBg={isClassic}
                 className="font-extrabold uppercase"
                 style={{ fontSize: "34px", color: isClassic ? "#ffffff" : data.accentColor }}
@@ -1141,6 +814,7 @@ export function CanvaInvoiceSheet({
                 data={data}
                 selectedBlock={selectedBlock}
                 onSelectBlock={selectTextBlock}
+                onMoveBlock={moveBlock}
                 className="font-bold uppercase tracking-wider opacity-50"
                 style={{ fontSize: "10px" }}
               />
@@ -1151,6 +825,7 @@ export function CanvaInvoiceSheet({
                 data={data}
                 selectedBlock={selectedBlock}
                 onSelectBlock={selectTextBlock}
+                onMoveBlock={moveBlock}
                 className="font-bold text-slate-900"
                 style={{ fontSize: "15px" }}
               />
@@ -1161,6 +836,7 @@ export function CanvaInvoiceSheet({
                 data={data}
                 selectedBlock={selectedBlock}
                 onSelectBlock={selectTextBlock}
+                onMoveBlock={moveBlock}
                 className="text-slate-600 leading-relaxed"
                 style={{ fontSize: "12px" }}
               />
@@ -1190,6 +866,7 @@ export function CanvaInvoiceSheet({
                     data={data}
                     selectedBlock={selectedBlock}
                     onSelectBlock={selectTextBlock}
+                    movable={false}
                     className="font-bold uppercase tracking-wider text-slate-400"
                     style={{ fontSize: "10px" }}
                   />
@@ -1200,6 +877,7 @@ export function CanvaInvoiceSheet({
                     data={data}
                     selectedBlock={selectedBlock}
                     onSelectBlock={selectTextBlock}
+                    movable={false}
                     className="font-semibold text-slate-800"
                     style={{ fontSize: "12px" }}
                   />
@@ -1236,6 +914,7 @@ export function CanvaInvoiceSheet({
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
                       darkBg={isCorporate}
+                      movable={false}
                     />
                   </th>
                   <th className="py-2.5 px-3 font-bold text-[11px] tracking-wider">
@@ -1247,6 +926,7 @@ export function CanvaInvoiceSheet({
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
                       darkBg={isCorporate}
+                      movable={false}
                     />
                   </th>
                   <th className="py-2.5 px-3 text-right w-20 font-bold text-[11px]">
@@ -1258,6 +938,7 @@ export function CanvaInvoiceSheet({
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
                       darkBg={isCorporate}
+                      movable={false}
                     />
                   </th>
                   <th className="py-2.5 px-3 text-right w-28 font-bold text-[11px]">
@@ -1269,6 +950,7 @@ export function CanvaInvoiceSheet({
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
                       darkBg={isCorporate}
+                      movable={false}
                     />
                   </th>
                   <th className="py-2.5 px-3 text-right w-32 font-bold text-[11px]">
@@ -1280,6 +962,7 @@ export function CanvaInvoiceSheet({
                       selectedBlock={selectedBlock}
                       onSelectBlock={selectTextBlock}
                       darkBg={isCorporate}
+                      movable={false}
                     />
                   </th>
                   <th className="no-print w-14 bg-white"></th>
@@ -1299,6 +982,7 @@ export function CanvaInvoiceSheet({
                         data={data}
                         selectedBlock={selectedBlock}
                         onSelectBlock={selectTextBlock}
+                        movable={false}
                       />
                     </td>
                     <td className="py-3 px-3 text-right text-slate-600">
@@ -1364,6 +1048,7 @@ export function CanvaInvoiceSheet({
                   data={data}
                   selectedBlock={selectedBlock}
                   onSelectBlock={selectTextBlock}
+                  onMoveBlock={moveBlock}
                   className="font-bold uppercase tracking-wider"
                   style={{ fontSize: "11px", color: data.accentColor }}
                 />
@@ -1374,6 +1059,7 @@ export function CanvaInvoiceSheet({
                   data={data}
                   selectedBlock={selectedBlock}
                   onSelectBlock={selectTextBlock}
+                  onMoveBlock={moveBlock}
                   className="text-slate-600 leading-relaxed"
                   style={{ fontSize: "11.5px" }}
                 />
@@ -1387,6 +1073,7 @@ export function CanvaInvoiceSheet({
                   data={data}
                   selectedBlock={selectedBlock}
                   onSelectBlock={selectTextBlock}
+                  onMoveBlock={moveBlock}
                   className="font-bold uppercase tracking-wider"
                   style={{ fontSize: "11px", color: data.accentColor }}
                 />
@@ -1397,6 +1084,7 @@ export function CanvaInvoiceSheet({
                   data={data}
                   selectedBlock={selectedBlock}
                   onSelectBlock={selectTextBlock}
+                  onMoveBlock={moveBlock}
                   className="text-slate-600 leading-relaxed"
                   style={{ fontSize: "11.5px" }}
                 />
@@ -1412,6 +1100,7 @@ export function CanvaInvoiceSheet({
                   data={data}
                   selectedBlock={selectedBlock}
                   onSelectBlock={selectTextBlock}
+                  movable={false}
                 />
                 <span className="font-medium text-slate-800">{formatMoney(rawSubtotal)}</span>
               </div>
@@ -1457,6 +1146,7 @@ export function CanvaInvoiceSheet({
                   selectedBlock={selectedBlock}
                   onSelectBlock={selectTextBlock}
                   darkBg
+                  movable={false}
                 />
                 <span>
                   {formatMoney(balanceDue)} {data.currency}

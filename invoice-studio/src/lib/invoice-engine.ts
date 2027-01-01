@@ -90,6 +90,7 @@ export interface InvoiceData {
   logoHeight: number;
   sectionOrder: SectionId[];
   textStyles: Record<string, TextStyleOverride>;
+  blockOffsets: Record<string, { x: number; y: number }>;
   freeElements: CanvasElement[];
   companyName: string;
   companyTagline: string;
@@ -152,6 +153,7 @@ export const DEFAULT_DATA: InvoiceData = {
     docTitle: { fontFamily: "var(--font-jakarta), sans-serif", fontSize: 34, letterSpacing: 2 },
     companyName: { fontFamily: "var(--font-jakarta), sans-serif", fontSize: 21 },
   },
+  blockOffsets: {},
   freeElements: [],
   companyName: "Toronto Sportswear Inc.",
   companyTagline:
