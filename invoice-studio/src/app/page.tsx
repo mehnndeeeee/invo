@@ -1,9 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Printer,
-  Plus,
   Trash2,
   Upload,
   LayoutTemplate,
@@ -63,6 +62,10 @@ export default function IndustrialInvoiceStudio() {
   const [toast, setToast] = useState<string | null>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportFileName, setExportFileName] = useState("");
+
+  const canvasAreaRef = useRef<HTMLElement>(null);
+  const [canvasScale, setCanvasScale] = useState(1);
+  const [sheetNaturalHeight, setSheetNaturalHeight] = useState(1056);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -159,6 +162,30 @@ export default function IndustrialInvoiceStudio() {
       localStorage.setItem("invoice_studio_tsw_v4", JSON.stringify(data));
     }
   }, [data, loaded]);
+
+  useEffect(() => {
+    const updateScale = () => {
+      const area = canvasAreaRef.current;
+      const sheet = document.getElementById("invoice-sheet");
+      if (area) {
+        const availW = Math.max(280, area.clientWidth - (window.innerWidth < 768 ? 16 : 64));
+        setCanvasScale(Math.min(1, availW / 816));
+      }
+      if (sheet) {
+        setSheetNaturalHeight(sheet.offsetHeight || 1056);
+      }
+    };
+    updateScale();
+    const ro = new ResizeObserver(updateScale);
+    if (canvasAreaRef.current) ro.observe(canvasAreaRef.current);
+    const sheetEl = document.getElementById("invoice-sheet");
+    if (sheetEl) ro.observe(sheetEl);
+    window.addEventListener("resize", updateScale);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", updateScale);
+    };
+  }, [data, previewMode, loaded]);
 
   useEffect(() => {
     const handleSelection = () => {
@@ -333,7 +360,7 @@ export default function IndustrialInvoiceStudio() {
     };
     commitData((prev) => ({ ...prev, freeElements: [...prev.freeElements, el] }));
     setSelectedElementId(el.id);
-    notify("Excel Table added — grab top bar to drag, click cells for =formulas!");
+    notify("Excel Table added — tap Drag pill to move, click cells for =formulas!");
   };
 
   const addFreeText = () => {
@@ -461,7 +488,7 @@ export default function IndustrialInvoiceStudio() {
     setExportModalOpen(true);
   };
 
-    const confirmExportPDF = async () => {
+  const confirmExportPDF = async () => {
     setExportModalOpen(false);
     const cleanName = exportFileName.replace(/\.pdf$/i, "").trim() || "Invoice";
     const sheet = document.getElementById("invoice-sheet");
@@ -474,7 +501,6 @@ export default function IndustrialInvoiceStudio() {
         import("html2canvas-pro"),
         import("jspdf"),
       ]);
-
 
       const width = sheet.offsetWidth || 816;
       const height = sheet.offsetHeight || 1056;
@@ -520,8 +546,6 @@ export default function IndustrialInvoiceStudio() {
       notify("PDF export failed — please try again");
     }
   };
-
-
 
   const saveToVault = () => {
     const entry = { ...data, id: crypto.randomUUID() };
@@ -626,7 +650,7 @@ export default function IndustrialInvoiceStudio() {
                   onClick={undo}
                   disabled={history.past.length === 0}
                   title="Undo (Ctrl+Z)"
-                  className="p-1 border rounded hover:bg-slate-100 disabled:opacity-30 text-slate-700"
+                  className="p-1.5 border rounded hover:bg-slate-100 disabled:opacity-30 text-slate-700 touch-manipulation"
                 >
                   <Undo2 className="w-3.5 h-3.5" />
                 </button>
@@ -635,7 +659,7 @@ export default function IndustrialInvoiceStudio() {
                   onClick={redo}
                   disabled={history.future.length === 0}
                   title="Redo (Ctrl+Shift+Z)"
-                  className="p-1 border rounded hover:bg-slate-100 disabled:opacity-30 text-slate-700"
+                  className="p-1.5 border rounded hover:bg-slate-100 disabled:opacity-30 text-slate-700 touch-manipulation"
                 >
                   <Redo2 className="w-3.5 h-3.5" />
                 </button>
@@ -651,19 +675,19 @@ export default function IndustrialInvoiceStudio() {
                   setSelectedElementId(null);
                   setPreviewMode(true);
                 }}
-                className="px-2.5 py-2 text-xs font-medium border rounded-lg hover:bg-slate-50 flex items-center gap-1"
+                className="px-2.5 py-2 text-xs font-medium border rounded-lg hover:bg-slate-50 flex items-center gap-1 touch-manipulation"
               >
                 <Eye className="w-3.5 h-3.5" /> Preview
               </button>
               <button
                 onClick={saveToVault}
-                className="px-2.5 py-2 text-xs font-medium border rounded-lg hover:bg-slate-50"
+                className="px-2.5 py-2 text-xs font-medium border rounded-lg hover:bg-slate-50 touch-manipulation"
               >
                 Save
               </button>
               <button
                 onClick={openExportModal}
-                className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-3.5 py-2 rounded-lg text-xs font-semibold shadow-sm"
+                className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white px-3.5 py-2 rounded-lg text-xs font-semibold shadow-sm touch-manipulation"
               >
                 <Printer className="w-3.5 h-3.5" /> Export PDF
               </button>
@@ -673,7 +697,7 @@ export default function IndustrialInvoiceStudio() {
           <div className="grid grid-cols-4 border-b bg-slate-50 text-[11px] font-semibold">
             <button
               onClick={() => setActiveTab("design")}
-              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 ${
+              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 touch-manipulation ${
                 activeTab === "design"
                   ? "border-slate-900 text-slate-900 bg-white"
                   : "border-transparent text-slate-500"
@@ -683,7 +707,7 @@ export default function IndustrialInvoiceStudio() {
             </button>
             <button
               onClick={() => setActiveTab("elements")}
-              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 ${
+              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 touch-manipulation ${
                 activeTab === "elements"
                   ? "border-slate-900 text-slate-900 bg-white"
                   : "border-transparent text-slate-500"
@@ -693,7 +717,7 @@ export default function IndustrialInvoiceStudio() {
             </button>
             <button
               onClick={() => setActiveTab("calc")}
-              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 ${
+              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 touch-manipulation ${
                 activeTab === "calc"
                   ? "border-slate-900 text-slate-900 bg-white"
                   : "border-transparent text-slate-500"
@@ -703,7 +727,7 @@ export default function IndustrialInvoiceStudio() {
             </button>
             <button
               onClick={() => setActiveTab("vault")}
-              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 ${
+              className={`py-2.5 flex items-center justify-center gap-1 border-b-2 touch-manipulation ${
                 activeTab === "vault"
                   ? "border-slate-900 text-slate-900 bg-white"
                   : "border-transparent text-slate-500"
@@ -891,7 +915,7 @@ export default function IndustrialInvoiceStudio() {
                       <button
                         key={t.id}
                         onClick={() => updateField("template", t.id)}
-                        className={`py-2 px-2 rounded-lg border text-xs font-semibold ${
+                        className={`py-2 px-2 rounded-lg border text-xs font-semibold touch-manipulation ${
                           data.template === t.id
                             ? "border-slate-900 bg-slate-900 text-white"
                             : "border-slate-200 hover:bg-slate-50 text-slate-700"
@@ -1091,7 +1115,7 @@ export default function IndustrialInvoiceStudio() {
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     onClick={handleUniversalClipboardPaste}
-                    className="col-span-2 p-3 border-2 border-dashed border-blue-300 bg-blue-50/50 rounded-xl hover:bg-blue-50 flex items-center justify-center gap-2 text-xs font-bold text-blue-700"
+                    className="col-span-2 p-3 border-2 border-dashed border-blue-300 bg-blue-50/50 rounded-xl hover:bg-blue-50 flex items-center justify-center gap-2 text-xs font-bold text-blue-700 touch-manipulation"
                   >
                     <ClipboardPaste className="w-4 h-4" />
                     Paste Image or Text from Clipboard (iPad / Phone / PC)
@@ -1099,7 +1123,7 @@ export default function IndustrialInvoiceStudio() {
 
                   <button
                     onClick={addFreeTable}
-                    className="col-span-2 p-3 border-2 border-emerald-200 bg-emerald-50/50 rounded-xl hover:bg-emerald-50 flex items-center justify-center gap-2 text-xs font-bold text-emerald-800"
+                    className="col-span-2 p-3 border-2 border-emerald-200 bg-emerald-50/50 rounded-xl hover:bg-emerald-50 flex items-center justify-center gap-2 text-xs font-bold text-emerald-800 touch-manipulation"
                   >
                     <Table2 className="w-4 h-4 text-emerald-600" />
                     + Add Excel Table Element (Rows, Cols & =Formulas)
@@ -1107,13 +1131,13 @@ export default function IndustrialInvoiceStudio() {
 
                   <button
                     onClick={addFreeText}
-                    className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700"
+                    className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700 touch-manipulation"
                   >
                     <Type className="w-5 h-5 text-blue-600" />
                     + Free Text Box
                   </button>
 
-                  <label className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <label className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer touch-manipulation">
                     <ImagePlus className="w-5 h-5 text-emerald-600" />
                     + Image / Signature
                     <input
@@ -1126,7 +1150,7 @@ export default function IndustrialInvoiceStudio() {
 
                   <button
                     onClick={addFreeBadge}
-                    className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700"
+                    className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700 touch-manipulation"
                   >
                     <Square className="w-5 h-5 text-purple-600" />
                     + Status Stamp
@@ -1134,7 +1158,7 @@ export default function IndustrialInvoiceStudio() {
 
                   <button
                     onClick={addFreeDivider}
-                    className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700"
+                    className="p-3 border rounded-xl hover:bg-slate-50 flex flex-col items-center gap-1.5 text-xs font-semibold text-slate-700 touch-manipulation"
                   >
                     <Minus className="w-5 h-5 text-slate-600" />
                     + Divider Line
@@ -1242,8 +1266,8 @@ export default function IndustrialInvoiceStudio() {
                       <code className="bg-white border px-1 rounded">=B3-B4</code>
                     </p>
                     <p>
-                      • <b>Undo / Redo:</b> Press <kbd className="bg-white border px-1 rounded">Ctrl+Z</kbd> to undo or{" "}
-                      <kbd className="bg-white border px-1 rounded">Ctrl+Shift+Z</kbd> to redo any edit.
+                      • <b>Delete Any Column:</b> Tap any table to show the{" "}
+                      <b>A / B / C / Trash</b> bar directly on top of each column.
                     </p>
                   </div>
                 </section>
@@ -1396,8 +1420,9 @@ export default function IndustrialInvoiceStudio() {
         </div>
       )}
 
-      {/* RIGHT CANVAS: FULL-SHEET DRAG & DROP + IPHONE/IPAD AUTO-SCALE */}
+      {/* RIGHT CANVAS: RESPONSIVE AUTO-SCALING FOR IPHONE, IPAD & DESKTOP */}
       <main
+        ref={canvasAreaRef}
         onDragOver={(e) => {
           e.preventDefault();
           setIsDraggingCanvas(true);
@@ -1412,24 +1437,38 @@ export default function IndustrialInvoiceStudio() {
             else addFreeImageFile(f);
           }
         }}
-        className={`flex-1 p-3 md:p-10 flex flex-col items-center overflow-x-hidden overflow-y-auto transition-colors ${
+        className={`flex-1 p-2 md:p-8 flex flex-col items-center overflow-x-hidden overflow-y-auto transition-colors ${
           isDraggingCanvas ? "bg-blue-100/80" : ""
         }`}
       >
-        <div className="w-full flex justify-center origin-top scale-[0.45] sm:scale-[0.78] md:scale-100 print:transform-none">
-          <CanvaInvoiceSheet
-            data={data}
-            extraSummaryVars={extraSummaryVars}
-            formatMoney={formatMoney}
-            selectedBlock={previewMode ? null : selectedBlock}
-            onSelectBlock={setSelectedBlock}
-            selectedElementId={previewMode ? null : selectedElementId}
-            onSelectElementId={setSelectedElementId}
-            updateField={updateField}
-            updateFreeElement={updateFreeElement}
-            deleteFreeElement={deleteFreeElement}
-            duplicateFreeElement={duplicateFreeElement}
-          />
+        <div
+          style={{
+            width: `${Math.round(816 * canvasScale)}px`,
+            height: `${Math.round(sheetNaturalHeight * canvasScale)}px`,
+          }}
+          className="relative shrink-0"
+        >
+          <div
+            style={{
+              transform: canvasScale < 1 ? `scale(${canvasScale})` : undefined,
+              transformOrigin: "top left",
+            }}
+            className="w-[816px]"
+          >
+            <CanvaInvoiceSheet
+              data={data}
+              extraSummaryVars={extraSummaryVars}
+              formatMoney={formatMoney}
+              selectedBlock={previewMode ? null : selectedBlock}
+              onSelectBlock={setSelectedBlock}
+              selectedElementId={previewMode ? null : selectedElementId}
+              onSelectElementId={setSelectedElementId}
+              updateField={updateField}
+              updateFreeElement={updateFreeElement}
+              deleteFreeElement={deleteFreeElement}
+              duplicateFreeElement={duplicateFreeElement}
+            />
+          </div>
         </div>
       </main>
 
