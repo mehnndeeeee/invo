@@ -1,846 +1,753 @@
 "use client";
 
-import React from "react";
-import { Plus, Trash2, ArrowUp, ArrowDown, GripVertical } from "lucide-react";
-import {
-  InvoiceData,
-  SectionId,
-  CanvasElement,
-  DEFAULT_LABELS,
-} from "@/lib/invoice-engine";
-import {
-  StyledEditable,
-  ResizableLogoBox,
-  FreeCanvasElement,
-  MovableContainer,
-} from "./CanvaPrimitives";
+import React, { useState, useEffect, useRef } from "react";
+import { Trash2, Copy, Move, FunctionSquare, GripHorizontal } from "lucide-react";
+import { InvoiceData, CanvasElement } from "@/lib/invoice-engine";
 import { UniversalSpreadsheetTable } from "./SpreadsheetTable";
 
-interface CanvaCanvasProps {
-  data: InvoiceData;
-  extraSummaryVars: Record<string, number>;
-  formatMoney: (n: number) => string;
-  selectedBlock: string | null;
-  onSelectBlock: (id: string | null) => void;
-  selectedElementId: string | null;
-  onSelectElementId: (id: string | null) => void;
-  updateField: <K extends keyof InvoiceData>(field: K, value: InvoiceData[K]) => void;
-  updateFreeElement: (id: string, patch: Partial<CanvasElement>) => void;
-  deleteFreeElement: (id: string) => void;
-  duplicateFreeElement: (el: CanvasElement) => void;
+// Measures active CSS scale on mobile/iPad so fingertip drag tracks 1:1
+function getCanvasScale(el: HTMLElement | null): number {
+  const sheet = el?.closest("#invoice-sheet") as HTMLElement | null;
+  if (!sheet || !sheet.offsetWidth) return 1;
+  const rect = sheet.getBoundingClientRect();
+  return rect.width / sheet.offsetWidth || 1;
 }
 
-export function CanvaInvoiceSheet({
-  data,
-  extraSummaryVars,
-  formatMoney,
-  selectedBlock,
-  onSelectBlock,
-  selectedElementId,
-  onSelectElementId,
-  updateField,
-  updateFreeElement,
-  deleteFreeElement,
-  duplicateFreeElement,
-}: CanvaCanvasProps) {
-  const labels = { ...DEFAULT_LABELS, ...(data.labels || {}) };
-  const updateLabel = (key: string, val: string) => {
-    updateField("labels", { ...labels, [key]: val });
-  };
+/* ========================================================================= */
+/* 1. MOVABLE CONTAINER WRAPPER (Totals Box, Payment Box, etc.)              */
+/* ========================================================================= */
+export function MovableContainer({
+  containerKey,
+  offsets,
+  onMove,
+  selected,
+  onSelect,
+  children,
+  className = "",
+}: {
+  containerKey: string;
+  offsets?: Record<string, { x: number; y: number }>;
+  onMove: (key: string, pos: { x: number; y: number }) => void;
+  selected: boolean;
+  onSelect: () => void;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const pos = offsets?.[containerKey] || { x: 0, y: 0 };
 
-  // Dynamically grow sheet height & width to fit any dragged element (+36px breathing room)
-  const dynamicBounds = data.freeElements.reduce(
-    (acc, el) => {
-      const estHeight =
-        el.type === "table" && el.tableData
-          ? Math.max(el.height, 44 + el.tableData.rows.length * 36)
-          : el.height;
-      return {
-        minHeight: Math.max(acc.minHeight, el.y + estHeight + 36),
-        minWidth: Math.max(acc.minWidth, el.x + el.width + 36),
-      };
-    },
-    { minHeight: 0, minWidth: 816 }
-  );
+  const startDrag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    onSelect();
 
-  const sheetBoundsStyle: React.CSSProperties = {
-    fontFamily: data.globalFont,
-    fontSize: `${data.baseFontSize}px`,
-    minHeight: dynamicBounds.minHeight > 0 ? `${dynamicBounds.minHeight}px` : undefined,
-    minWidth: dynamicBounds.minWidth > 816 ? `${dynamicBounds.minWidth}px` : undefined,
-  };
+    const scale = getCanvasScale(target);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initX = pos.x;
+    const initY = pos.y;
 
-  const selectTextBlock = (key: string) => {
-    onSelectElementId(null);
-    onSelectBlock(key);
-  };
+    const onPointerMove = (ev: PointerEvent) => {
+      onMove(containerKey, {
+        x: Math.round(initX + (ev.clientX - startX) / scale),
+        y: Math.round(initY + (ev.clientY - startY) / scale),
+      });
+    };
 
-  const moveBlock = (key: string, pos: { x: number; y: number }) => {
-    updateField("blockOffsets", { ...(data.blockOffsets || {}), [key]: pos });
-  };
+    const onPointerUp = (ev: PointerEvent) => {
+      try {
+        target.releasePointerCapture(ev.pointerId);
+      } catch {}
+      target.removeEventListener("pointermove", onPointerMove);
+      target.removeEventListener("pointerup", onPointerUp);
+    };
 
-  const moveSection = (index: number, dir: -1 | 1) => {
-    const next = index + dir;
-    if (next < 0 || next >= data.sectionOrder.length) return;
-    const copy = [...data.sectionOrder];
-    [copy[index], copy[next]] = [copy[next], copy[index]];
-    updateField("sectionOrder", copy);
-  };
-
-  const updateMeta = (id: string, key: "label" | "value", val: string) => {
-    updateField(
-      "metaFields",
-      data.metaFields.map((m) => (m.id === id ? { ...m, [key]: val } : m))
-    );
-  };
-
-  const moveMeta = (index: number, dir: -1 | 1) => {
-    const next = index + dir;
-    if (next < 0 || next >= data.metaFields.length) return;
-    const copy = [...data.metaFields];
-    [copy[index], copy[next]] = [copy[next], copy[index]];
-    updateField("metaFields", copy);
-  };
-
-  const removeMeta = (id: string) => {
-    updateField(
-      "metaFields",
-      data.metaFields.filter((m) => m.id !== id)
-    );
-  };
-
-  const addMeta = () => {
-    updateField("metaFields", [
-      ...data.metaFields,
-      { id: crypto.randomUUID(), label: "Ref #", value: "REF-01" },
-    ]);
-  };
-
-  // =========================================================================
-  // SIGNATURE TEMPLATE: "TSW"
-  // =========================================================================
-  if (data.template === "tsw") {
-    const issueDateVal = data.metaFields?.[2]?.value || data.metaFields?.[0]?.value || "";
-
-    return (
-      <div
-        id="invoice-sheet"
-        onClick={() => {
-          onSelectBlock(null);
-          onSelectElementId(null);
-        }}
-        style={sheetBoundsStyle}
-        className="relative w-full max-w-[816px] bg-white shadow-2xl rounded-xs flex flex-row overflow-visible"
-      >
-        <div className="w-5 shrink-0" style={{ backgroundColor: data.accentColor }} />
-
-        <div className="flex-1 p-9 flex flex-col space-y-6">
-          {/* TOP HEADER */}
-          <div className="space-y-3">
-            <div className="grid grid-cols-12 gap-4 items-start">
-              <div className="col-span-5 space-y-1.5">
-                <StyledEditable
-                  blockKey="docTitle"
-                  html={labels.docTitle}
-                  onChange={(v) => updateLabel("docTitle", v)}
-                  data={data}
-                  selectedBlock={selectedBlock}
-                  onSelectBlock={selectTextBlock}
-                  onMoveBlock={moveBlock}
-                  className="font-black tracking-tight uppercase leading-none"
-                  style={{ fontSize: "34px", color: data.accentColor }}
-                />
-
-                <div className="space-y-1 pt-2 text-[11.5px]">
-                  <div className="flex items-center gap-1.5">
-                    <StyledEditable
-                      blockKey="poLabel"
-                      html={labels.poLabel}
-                      onChange={(v) => updateLabel("poLabel", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="font-bold"
-                      style={{ color: data.accentColor }}
-                    />
-                    <StyledEditable
-                      blockKey="poNumber"
-                      html={data.poNumber || ""}
-                      onChange={(v) => updateField("poNumber", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="font-medium text-slate-800"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <StyledEditable
-                      blockKey="dateLabel"
-                      html={labels.dateLabel}
-                      onChange={(v) => updateLabel("dateLabel", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="font-bold"
-                      style={{ color: data.accentColor }}
-                    />
-                    <StyledEditable
-                      blockKey="tswDate"
-                      html={issueDateVal}
-                      onChange={(v) => {
-                        if (data.metaFields?.[2]) updateMeta(data.metaFields[2].id, "value", v);
-                      }}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="font-medium text-slate-800"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <StyledEditable
-                      blockKey="hstTitleLabel"
-                      html={labels.hstTitleLabel}
-                      onChange={(v) => updateLabel("hstTitleLabel", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="font-bold"
-                      style={{ color: data.accentColor }}
-                    />
-                    <StyledEditable
-                      blockKey="hstNumber"
-                      html={data.hstNumber}
-                      onChange={(v) => updateField("hstNumber", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="font-medium text-slate-800"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-1.5 pt-1">
-                    <StyledEditable
-                      blockKey="companyFieldLabel"
-                      html={labels.companyFieldLabel}
-                      onChange={(v) => updateLabel("companyFieldLabel", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="font-bold"
-                      style={{ color: data.accentColor }}
-                    />
-                    <StyledEditable
-                      blockKey="clientName"
-                      html={data.clientName}
-                      onChange={(v) => updateField("clientName", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="font-semibold text-slate-900"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <StyledEditable
-                      blockKey="customerFieldLabel"
-                      html={labels.customerFieldLabel}
-                      onChange={(v) => updateLabel("customerFieldLabel", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="font-bold"
-                      style={{ color: data.accentColor }}
-                    />
-                    <StyledEditable
-                      blockKey="clientAddress"
-                      html={data.clientAddress}
-                      onChange={(v) => updateField("clientAddress", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="text-slate-800"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="col-span-7 flex flex-col items-center text-center pt-1">
-                <div className="flex items-center justify-center gap-3.5">
-                  {data.logo && (
-                    <ResizableLogoBox
-                      src={data.logo}
-                      width={data.logoWidth || 112}
-                      height={data.logoHeight || 54}
-                      offset={data.blockOffsets?.logo || { x: 0, y: 0 }}
-                      onMove={(pos) => moveBlock("logo", pos)}
-                      onResize={(w, h) => {
-                        updateField("logoWidth", w);
-                        updateField("logoHeight", h);
-                      }}
-                      selected={selectedBlock === "logo"}
-                      onSelect={() => {
-                        onSelectElementId(null);
-                        onSelectBlock("logo");
-                      }}
-                    />
-                  )}
-
-                  <div className="text-left">
-                    <StyledEditable
-                      blockKey="companyName"
-                      html={data.companyName}
-                      onChange={(v) => updateField("companyName", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="font-extrabold tracking-tight leading-tight"
-                      style={{ fontSize: "21px", color: data.accentColor }}
-                    />
-                    <StyledEditable
-                      blockKey="companyTagline"
-                      html={data.companyTagline}
-                      onChange={(v) => updateField("companyTagline", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="text-slate-700 leading-snug mt-0.5"
-                      style={{ fontSize: "9.5px" }}
-                    />
-                  </div>
-                </div>
-
-                <div className="mt-2.5 text-[11px] space-y-0.5">
-                  <div className="flex items-center justify-center gap-1">
-                    <StyledEditable
-                      blockKey="emailFieldLabel"
-                      html={labels.emailFieldLabel}
-                      onChange={(v) => updateLabel("emailFieldLabel", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="font-bold"
-                      style={{ color: data.accentColor }}
-                    />
-                    <StyledEditable
-                      blockKey="companyEmail"
-                      html={data.companyEmail}
-                      onChange={(v) => updateField("companyEmail", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="text-slate-800"
-                    />
-                  </div>
-                  <div className="flex items-center justify-center gap-1">
-                    <StyledEditable
-                      blockKey="websiteFieldLabel"
-                      html={labels.websiteFieldLabel}
-                      onChange={(v) => updateLabel("websiteFieldLabel", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="font-bold"
-                      style={{ color: data.accentColor }}
-                    />
-                    <StyledEditable
-                      blockKey="companyWebsite"
-                      html={data.companyWebsite}
-                      onChange={(v) => updateField("companyWebsite", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      onMoveBlock={moveBlock}
-                      className="text-slate-800"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="text-center pt-1.5 border-t border-slate-200">
-              <StyledEditable
-                blockKey="companySpecialty"
-                html={data.companySpecialty || ""}
-                onChange={(v) => updateField("companySpecialty", v)}
-                data={data}
-                selectedBlock={selectedBlock}
-                onSelectBlock={selectTextBlock}
-                onMoveBlock={moveBlock}
-                className="font-extrabold tracking-wide uppercase"
-                style={{ fontSize: "9.5px", color: data.accentColor }}
-              />
-            </div>
-          </div>
-
-          {/* 1. UNIVERSAL EXCEL MAIN LINE ITEMS TABLE */}
-          <UniversalSpreadsheetTable
-            table={{
-              columns: data.columns,
-              rows: data.items,
-              showHeader: true,
-              bordered: true,
-            }}
-            onChange={(next) => {
-              updateField("columns", next.columns);
-              updateField("items", next.rows);
-            }}
-            accentColor={data.accentColor}
-            formatMoney={formatMoney}
-            headerStyle="solid"
-          />
-
-          {/* 2. MOVABLE PAYMENT CONTAINER (LEFT) & MOVABLE EXCEL TOTALS TABLE (RIGHT) */}
-          <div className="grid grid-cols-12 gap-5 items-start pt-2">
-            <div className="col-span-6">
-              <MovableContainer
-                containerKey="box_payment"
-                offsets={data.blockOffsets}
-                onMove={moveBlock}
-                selected={selectedBlock === "box_payment"}
-                onSelect={() => selectTextBlock("box_payment")}
-                className="space-y-4 text-center px-2 pt-1"
-              >
-                <div className="space-y-1 flex flex-col items-center">
-                  <StyledEditable
-                    blockKey="paymentHeading"
-                    html={labels.paymentHeading}
-                    onChange={(v) => updateLabel("paymentHeading", v)}
-                    data={data}
-                    selectedBlock={selectedBlock}
-                    onSelectBlock={selectTextBlock}
-                    onMoveBlock={moveBlock}
-                    className="font-extrabold italic"
-                    style={{ fontSize: "13px", color: data.accentColor }}
-                  />
-                  <StyledEditable
-                    blockKey="paymentDetails"
-                    html={data.paymentDetails}
-                    onChange={(v) => updateField("paymentDetails", v)}
-                    data={data}
-                    selectedBlock={selectedBlock}
-                    onSelectBlock={selectTextBlock}
-                    onMoveBlock={moveBlock}
-                    className="text-slate-900 leading-relaxed"
-                    style={{ fontSize: "12px" }}
-                  />
-                </div>
-
-                <StyledEditable
-                  blockKey="thankYouFooter"
-                  html={labels.thankYouFooter}
-                  onChange={(v) => updateLabel("thankYouFooter", v)}
-                  data={data}
-                  selectedBlock={selectedBlock}
-                  onSelectBlock={selectTextBlock}
-                  onMoveBlock={moveBlock}
-                  className="font-extrabold italic leading-snug pt-2"
-                  style={{ fontSize: "12.5px", color: data.accentColor }}
-                />
-              </MovableContainer>
-            </div>
-
-            <div className="col-span-6">
-              <MovableContainer
-                containerKey="box_totals"
-                offsets={data.blockOffsets}
-                onMove={moveBlock}
-                selected={selectedBlock === "box_totals"}
-                onSelect={() => selectTextBlock("box_totals")}
-              >
-                <UniversalSpreadsheetTable
-                  table={data.totalsTable}
-                  onChange={(nextTotals) => updateField("totalsTable", nextTotals)}
-                  accentColor={data.accentColor}
-                  formatMoney={formatMoney}
-                  extraVars={extraSummaryVars}
-                  compact
-                  allowRowHighlight
-                />
-              </MovableContainer>
-            </div>
-          </div>
-        </div>
-
-        {data.freeElements.map((el) => (
-          <FreeCanvasElement
-            key={el.id}
-            el={el}
-            selected={selectedElementId === el.id}
-            onSelect={() => {
-              onSelectBlock(null);
-              onSelectElementId(el.id);
-            }}
-            onChange={(patch) => updateFreeElement(el.id, patch)}
-            onDelete={() => deleteFreeElement(el.id)}
-            onDuplicate={() => duplicateFreeElement(el)}
-            accentColor={data.accentColor}
-            formatMoney={formatMoney}
-          />
-        ))}
-      </div>
-    );
-  }
-
-  // =========================================================================
-  // ALL OTHER REORDERABLE TEMPLATES
-  // =========================================================================
-  const renderSection = (sectionId: SectionId, index: number) => {
-    const isClassic = data.template === "classic";
-    const isSwiss = data.template === "swiss";
-    const isCorporate = data.template === "corporate";
-
-    return (
-      <div
-        key={sectionId}
-        className="relative group/sec rounded-md transition-all hover:ring-1 hover:ring-slate-300/80"
-      >
-        <div className="no-print opacity-0 group-hover/sec:opacity-100 transition-opacity absolute -left-9 top-2 flex flex-col gap-1 bg-white border border-slate-200 rounded-md shadow-sm p-0.5 z-30">
-          <button
-            onClick={() => moveSection(index, -1)}
-            disabled={index === 0}
-            className="p-1 text-slate-500 hover:text-slate-900 disabled:opacity-25"
-          >
-            <ArrowUp className="w-3.5 h-3.5" />
-          </button>
-          <GripVertical className="w-3.5 h-3.5 text-slate-300 mx-auto" />
-          <button
-            onClick={() => moveSection(index, 1)}
-            disabled={index === data.sectionOrder.length - 1}
-            className="p-1 text-slate-500 hover:text-slate-900 disabled:opacity-25"
-          >
-            <ArrowDown className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        {sectionId === "header" && (
-          <div
-            className={`flex justify-between items-start gap-6 pb-7 ${
-              isClassic ? "p-8 -mx-4 rounded-lg text-white" : "border-b-2"
-            }`}
-            style={{
-              backgroundColor: isClassic ? data.accentColor : undefined,
-              borderColor: isClassic ? undefined : data.accentColor,
-            }}
-          >
-            <div className="space-y-2 max-w-[60%]">
-              {data.logo && (
-                <div className="mb-2">
-                  <ResizableLogoBox
-                    src={data.logo}
-                    width={data.logoWidth || 120}
-                    height={data.logoHeight || 54}
-                    offset={data.blockOffsets?.logo || { x: 0, y: 0 }}
-                    onMove={(pos) => moveBlock("logo", pos)}
-                    onResize={(w, h) => {
-                      updateField("logoWidth", w);
-                      updateField("logoHeight", h);
-                    }}
-                    selected={selectedBlock === "logo"}
-                    onSelect={() => {
-                      onSelectElementId(null);
-                      onSelectBlock("logo");
-                    }}
-                  />
-                </div>
-              )}
-
-              <StyledEditable
-                blockKey="companyName"
-                html={data.companyName}
-                onChange={(v) => updateField("companyName", v)}
-                data={data}
-                selectedBlock={selectedBlock}
-                onSelectBlock={selectTextBlock}
-                onMoveBlock={moveBlock}
-                darkBg={isClassic}
-                className="font-bold tracking-tight"
-                style={{ fontSize: "21px", color: isClassic ? "#ffffff" : data.accentColor }}
-              />
-
-              <StyledEditable
-                blockKey="companyAddress"
-                html={data.companyAddress}
-                onChange={(v) => updateField("companyAddress", v)}
-                data={data}
-                selectedBlock={selectedBlock}
-                onSelectBlock={selectTextBlock}
-                onMoveBlock={moveBlock}
-                darkBg={isClassic}
-                className="opacity-75 leading-relaxed pt-0.5"
-                style={{ fontSize: "11px" }}
-              />
-            </div>
-
-            <div className="text-right space-y-2">
-              <StyledEditable
-                blockKey="docTitle"
-                html={labels.docTitle}
-                onChange={(v) => updateLabel("docTitle", v)}
-                data={data}
-                selectedBlock={selectedBlock}
-                onSelectBlock={selectTextBlock}
-                onMoveBlock={moveBlock}
-                darkBg={isClassic}
-                className="font-extrabold uppercase"
-                style={{ fontSize: "34px", color: isClassic ? "#ffffff" : data.accentColor }}
-              />
-            </div>
-          </div>
-        )}
-
-        {sectionId === "meta_client" && (
-          <div className="grid grid-cols-12 gap-6 bg-slate-50/90 border border-slate-200/80 rounded-xl p-5">
-            <div className="col-span-6 space-y-1">
-              <StyledEditable
-                blockKey="billToTitle"
-                html={labels.billToTitle}
-                onChange={(v) => updateLabel("billToTitle", v)}
-                data={data}
-                selectedBlock={selectedBlock}
-                onSelectBlock={selectTextBlock}
-                onMoveBlock={moveBlock}
-                className="font-bold uppercase tracking-wider opacity-50"
-                style={{ fontSize: "10px" }}
-              />
-              <StyledEditable
-                blockKey="clientName"
-                html={data.clientName}
-                onChange={(v) => updateField("clientName", v)}
-                data={data}
-                selectedBlock={selectedBlock}
-                onSelectBlock={selectTextBlock}
-                onMoveBlock={moveBlock}
-                className="font-bold text-slate-900"
-                style={{ fontSize: "15px" }}
-              />
-              <StyledEditable
-                blockKey="clientAddress"
-                html={data.clientAddress}
-                onChange={(v) => updateField("clientAddress", v)}
-                data={data}
-                selectedBlock={selectedBlock}
-                onSelectBlock={selectTextBlock}
-                onMoveBlock={moveBlock}
-                className="text-slate-600 leading-relaxed"
-                style={{ fontSize: "12px" }}
-              />
-            </div>
-
-            <div className="col-span-6 grid grid-cols-2 gap-x-4 gap-y-2.5 content-start">
-              {data.metaFields.map((m, idx) => (
-                <div
-                  key={m.id}
-                  className="group/meta relative rounded p-1 -m-1 hover:bg-white transition"
-                >
-                  <div className="no-print opacity-0 group-hover/meta:opacity-100 absolute -top-3 right-0 flex gap-0.5 bg-white border rounded shadow-2xs px-1">
-                    <button onClick={() => moveMeta(idx, -1)}>
-                      <ArrowUp className="w-2.5 h-2.5" />
-                    </button>
-                    <button onClick={() => moveMeta(idx, 1)}>
-                      <ArrowDown className="w-2.5 h-2.5" />
-                    </button>
-                    <button onClick={() => removeMeta(m.id)}>
-                      <Trash2 className="w-2.5 h-2.5 text-red-500" />
-                    </button>
-                  </div>
-                  <StyledEditable
-                    blockKey={`meta-lbl-${m.id}`}
-                    html={m.label}
-                    onChange={(v) => updateMeta(m.id, "label", v)}
-                    data={data}
-                    selectedBlock={selectedBlock}
-                    onSelectBlock={selectTextBlock}
-                    movable={false}
-                    className="font-bold uppercase tracking-wider text-slate-400"
-                    style={{ fontSize: "10px" }}
-                  />
-                  <StyledEditable
-                    blockKey={`meta-val-${m.id}`}
-                    html={m.value}
-                    onChange={(v) => updateMeta(m.id, "value", v)}
-                    data={data}
-                    selectedBlock={selectedBlock}
-                    onSelectBlock={selectTextBlock}
-                    movable={false}
-                    className="font-semibold text-slate-800"
-                    style={{ fontSize: "12px" }}
-                  />
-                </div>
-              ))}
-              <button
-                onClick={addMeta}
-                className="no-print text-[11px] text-blue-600 hover:underline flex items-center gap-1 self-end"
-              >
-                <Plus className="w-3 h-3" /> Add field
-              </button>
-            </div>
-          </div>
-        )}
-
-        {sectionId === "items_table" && (
-          <UniversalSpreadsheetTable
-            table={{
-              columns: data.columns,
-              rows: data.items,
-              showHeader: true,
-              bordered: isCorporate,
-            }}
-            onChange={(next) => {
-              updateField("columns", next.columns);
-              updateField("items", next.rows);
-            }}
-            accentColor={data.accentColor}
-            formatMoney={formatMoney}
-            headerStyle={isCorporate ? "solid" : "underline"}
-          />
-        )}
-
-        {sectionId === "totals_terms" && (
-          <div
-            className={`grid grid-cols-12 gap-8 pt-2 items-start ${
-              isSwiss ? "bg-[#ebe9e4] p-7 -mx-4 rounded-xl" : ""
-            }`}
-          >
-            <div className="col-span-6">
-              <MovableContainer
-                containerKey="box_payment"
-                offsets={data.blockOffsets}
-                onMove={moveBlock}
-                selected={selectedBlock === "box_payment"}
-                onSelect={() => selectTextBlock("box_payment")}
-                className="space-y-4"
-              >
-                <div className="space-y-1">
-                  <StyledEditable
-                    blockKey="paymentHeading"
-                    html={labels.paymentHeading}
-                    onChange={(v) => updateLabel("paymentHeading", v)}
-                    data={data}
-                    selectedBlock={selectedBlock}
-                    onSelectBlock={selectTextBlock}
-                    onMoveBlock={moveBlock}
-                    className="font-bold uppercase tracking-wider"
-                    style={{ fontSize: "11px", color: data.accentColor }}
-                  />
-                  <StyledEditable
-                    blockKey="paymentDetails"
-                    html={data.paymentDetails}
-                    onChange={(v) => updateField("paymentDetails", v)}
-                    data={data}
-                    selectedBlock={selectedBlock}
-                    onSelectBlock={selectTextBlock}
-                    onMoveBlock={moveBlock}
-                    className="text-slate-600 leading-relaxed"
-                    style={{ fontSize: "11.5px" }}
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <StyledEditable
-                    blockKey="notesHeading"
-                    html={labels.notesHeading}
-                    onChange={(v) => updateLabel("notesHeading", v)}
-                    data={data}
-                    selectedBlock={selectedBlock}
-                    onSelectBlock={selectTextBlock}
-                    onMoveBlock={moveBlock}
-                    className="font-bold uppercase tracking-wider"
-                    style={{ fontSize: "11px", color: data.accentColor }}
-                  />
-                  <StyledEditable
-                    blockKey="notes"
-                    html={data.notes}
-                    onChange={(v) => updateField("notes", v)}
-                    data={data}
-                    selectedBlock={selectedBlock}
-                    onSelectBlock={selectTextBlock}
-                    onMoveBlock={moveBlock}
-                    className="text-slate-600 leading-relaxed"
-                    style={{ fontSize: "11.5px" }}
-                  />
-                </div>
-              </MovableContainer>
-            </div>
-
-            <div className="col-span-6">
-              <MovableContainer
-                containerKey="box_totals"
-                offsets={data.blockOffsets}
-                onMove={moveBlock}
-                selected={selectedBlock === "box_totals"}
-                onSelect={() => selectTextBlock("box_totals")}
-              >
-                <UniversalSpreadsheetTable
-                  table={data.totalsTable}
-                  onChange={(nextTotals) => updateField("totalsTable", nextTotals)}
-                  accentColor={data.accentColor}
-                  formatMoney={formatMoney}
-                  extraVars={extraSummaryVars}
-                  compact
-                  allowRowHighlight
-                />
-              </MovableContainer>
-            </div>
-          </div>
-        )}
-      </div>
-    );
+    target.addEventListener("pointermove", onPointerMove);
+    target.addEventListener("pointerup", onPointerUp);
   };
 
   return (
     <div
-      id="invoice-sheet"
-      onClick={() => {
-        onSelectBlock(null);
-        onSelectElementId(null);
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
       }}
-      style={sheetBoundsStyle}
-      className="relative w-full max-w-[816px] bg-white shadow-2xl rounded-xs p-12 flex flex-col space-y-6"
+      style={{
+        transform:
+          pos.x !== 0 || pos.y !== 0 ? `translate(${pos.x}px, ${pos.y}px)` : undefined,
+        marginBottom: pos.y > 0 ? `${pos.y}px` : undefined,
+        position: "relative",
+        zIndex: selected ? 35 : "auto",
+      }}
+      className={`group/box relative transition-shadow rounded-md ${
+        selected ? "ring-2 ring-blue-600 bg-blue-50/10" : "hover:ring-1 hover:ring-blue-300"
+      } ${className}`}
     >
-      {(data.template === "executive" || data.template === "corporate") && (
+      <button
+        type="button"
+        onPointerDown={startDrag}
+        title="Drag entire box anywhere"
+        className={`no-print touch-none select-none cursor-grab active:cursor-grabbing -top-7 right-0 absolute bg-blue-600 text-white rounded-full px-3 py-1 shadow-md flex items-center gap-1.5 text-[11px] font-bold transition-opacity z-40 ${
+          selected ? "opacity-100" : "opacity-0 group-hover/box:opacity-100"
+        }`}
+      >
+        <Move className="w-3.5 h-3.5" /> Move Box
+      </button>
+      {children}
+    </div>
+  );
+}
+
+/* ========================================================================= */
+/* 2. GOOGLE SHEETS / EXCEL LIVE FORMULA CELL                                */
+/* ========================================================================= */
+export function SpreadsheetCell({
+  coord,
+  rawValue,
+  displayValue,
+  align = "left",
+  isCurrency = false,
+  formatMoney,
+  onCommit,
+  className = "",
+  style,
+}: {
+  coord: string;
+  rawValue: string;
+  displayValue: string | number;
+  align?: "left" | "center" | "right";
+  isCurrency?: boolean;
+  formatMoney: (n: number) => string;
+  onCommit: (nextRaw: string) => void;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(rawValue);
+
+  useEffect(() => {
+    if (!editing) setDraft(rawValue);
+  }, [rawValue, editing]);
+
+  const commit = () => {
+    setEditing(false);
+    if (draft !== rawValue) {
+      onCommit(draft);
+    }
+  };
+
+  const isFormula = rawValue.trim().startsWith("=");
+  const isError = displayValue === "#ERR";
+
+  if (editing) {
+    return (
+      <div className="relative w-full" onClick={(e) => e.stopPropagation()}>
+        <div className="no-print -top-6 left-0 absolute bg-slate-900 text-white text-[10px] font-mono px-2 py-0.5 rounded shadow z-50 flex items-center gap-1">
+          <FunctionSquare className="w-3 h-3 text-emerald-400" />
+          <span>{coord}</span>
+        </div>
+        <input
+          autoFocus
+          type="text"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commit();
+            } else if (e.key === "Escape") {
+              setDraft(rawValue);
+              setEditing(false);
+            }
+          }}
+          placeholder="Value or =C1*D1"
+          className={`w-full bg-blue-50 text-slate-900 outline-none ring-2 ring-blue-500 rounded px-1.5 py-1 font-mono text-xs ${
+            align === "right"
+              ? "text-right"
+              : align === "center"
+              ? "text-center"
+              : "text-left"
+          }`}
+        />
+      </div>
+    );
+  }
+
+  let rendered: React.ReactNode = displayValue;
+  if (typeof displayValue === "number") {
+    rendered = isCurrency ? formatMoney(displayValue) : String(displayValue);
+  } else if (typeof displayValue === "string" && displayValue.includes("<")) {
+    rendered = <span dangerouslySetInnerHTML={{ __html: displayValue }} />;
+  }
+
+  return (
+    <div
+      onClick={(e) => {
+        e.stopPropagation();
+        setEditing(true);
+      }}
+      title={`${coord}: ${rawValue || "Empty"} (Tap to edit or enter =formula)`}
+      style={style}
+      className={`cursor-text min-h-[22px] rounded px-1 -mx-1 hover:bg-blue-50/70 hover:ring-1 hover:ring-blue-400 transition-colors relative group/cell ${
+        align === "right"
+          ? "text-right"
+          : align === "center"
+          ? "text-center"
+          : "text-left"
+      } ${isError ? "text-red-600 font-bold bg-red-50" : ""} ${className}`}
+    >
+      {isFormula && (
+        <span
+          className="no-print absolute top-0.5 right-0.5 w-1.5 h-1.5 bg-emerald-500 rounded-full opacity-75"
+          title={`Formula: ${rawValue}`}
+        />
+      )}
+      {rendered || <span className="opacity-25 italic text-[11px]">—</span>}
+    </div>
+  );
+}
+
+/* ========================================================================= */
+/* 3. UNIVERSAL MOVABLE + RICH EDITABLE TEXT                                 */
+/* ========================================================================= */
+export function StyledEditable({
+  blockKey,
+  html,
+  onChange,
+  data,
+  selectedBlock,
+  onSelectBlock,
+  onMoveBlock,
+  className = "",
+  style,
+  darkBg = false,
+  placeholder = "Tap to edit...",
+  movable = true,
+}: {
+  blockKey: string;
+  html: string;
+  onChange: (val: string) => void;
+  data: InvoiceData;
+  selectedBlock: string | null;
+  onSelectBlock: (key: string) => void;
+  onMoveBlock?: (key: string, pos: { x: number; y: number }) => void;
+  className?: string;
+  style?: React.CSSProperties;
+  darkBg?: boolean;
+  placeholder?: string;
+  movable?: boolean;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (ref.current && !focused && ref.current.innerHTML !== html) {
+      ref.current.innerHTML = html;
+    }
+  }, [html, focused]);
+
+  const override = data.textStyles?.[blockKey] || {};
+  const offset = data.blockOffsets?.[blockKey] || { x: 0, y: 0 };
+  const isSelected = selectedBlock === blockKey;
+
+  const startDrag = (e: React.PointerEvent) => {
+    if (!movable || !onMoveBlock) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    onSelectBlock(blockKey);
+
+    const scale = getCanvasScale(target);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initX = offset.x;
+    const initY = offset.y;
+
+    const onMove = (ev: PointerEvent) => {
+      onMoveBlock(blockKey, {
+        x: Math.round(initX + (ev.clientX - startX) / scale),
+        y: Math.round(initY + (ev.clientY - startY) / scale),
+      });
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      try {
+        target.releasePointerCapture(ev.pointerId);
+      } catch {}
+      target.removeEventListener("pointermove", onMove);
+      target.removeEventListener("pointerup", onUp);
+    };
+
+    target.addEventListener("pointermove", onMove);
+    target.addEventListener("pointerup", onUp);
+  };
+
+  const mergedStyle: React.CSSProperties = {
+    ...style,
+    ...(override.fontFamily ? { fontFamily: override.fontFamily } : {}),
+    ...(override.fontSize ? { fontSize: `${override.fontSize}px` } : {}),
+    ...(override.color ? { color: override.color } : {}),
+    ...(override.letterSpacing !== undefined
+      ? { letterSpacing: `${override.letterSpacing / 100}em` }
+      : {}),
+  };
+
+  return (
+    <div
+      style={{
+        transform:
+          offset.x !== 0 || offset.y !== 0
+            ? `translate(${offset.x}px, ${offset.y}px)`
+            : undefined,
+        position: "relative",
+        zIndex: isSelected ? 35 : "auto",
+      }}
+      className="group/txt relative inline-block max-w-full"
+    >
+      {movable && onMoveBlock && (
+        <button
+          type="button"
+          onPointerDown={startDrag}
+          title="Drag to move anywhere"
+          className={`no-print touch-none select-none cursor-grab active:cursor-grabbing -top-6 -left-1 absolute bg-blue-600 text-white rounded-full px-2 py-0.5 shadow-md flex items-center gap-1 text-[10px] font-bold transition-opacity z-40 ${
+            isSelected ? "opacity-100" : "opacity-0 group-hover/txt:opacity-100"
+          }`}
+        >
+          <Move className="w-3 h-3" />
+        </button>
+      )}
+      <div
+        ref={ref}
+        contentEditable
+        suppressContentEditableWarning
+        data-placeholder={placeholder}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelectBlock(blockKey);
+        }}
+        onFocus={() => {
+          setFocused(true);
+          onSelectBlock(blockKey);
+        }}
+        onBlur={(e) => {
+          setFocused(false);
+          onChange(e.currentTarget.innerHTML);
+        }}
+        style={mergedStyle}
+        className={`outline-none rounded px-1 -mx-1 transition-all empty:before:content-[attr(data-placeholder)] empty:before:opacity-40 empty:before:italic ${
+          isSelected
+            ? darkBg
+              ? "ring-2 ring-white bg-white/15"
+              : "ring-2 ring-blue-500 bg-blue-50/40"
+            : darkBg
+            ? "hover:bg-white/15"
+            : "hover:bg-blue-50/60"
+        } ${className}`}
+      />
+    </div>
+  );
+}
+
+export function EditableNumber({
+  value,
+  onChange,
+  formatDisplay,
+  className = "",
+}: {
+  value: number;
+  onChange: (val: number) => void;
+  formatDisplay: (val: number) => string;
+  className?: string;
+}) {
+  const [editing, setEditing] = useState(false);
+
+  if (editing) {
+    return (
+      <input
+        autoFocus
+        type="number"
+        step="any"
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        onBlur={() => setEditing(false)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") setEditing(false);
+        }}
+        className={`w-24 text-right bg-blue-50 outline-none ring-2 ring-blue-500 rounded px-1 font-inherit text-inherit ${className}`}
+      />
+    );
+  }
+
+  return (
+    <span
+      onClick={(e) => {
+        e.stopPropagation();
+        setEditing(true);
+      }}
+      title="Tap to edit number"
+      className={`cursor-text rounded px-1 -mx-1 hover:bg-blue-50 hover:ring-1 hover:ring-blue-400 transition-colors inline-block ${className}`}
+    >
+      {formatDisplay(value)}
+    </span>
+  );
+}
+
+/* ========================================================================= */
+/* 4. MOVABLE + 4-CORNER TOUCH RESIZABLE LOGO BOX                            */
+/* ========================================================================= */
+export function ResizableLogoBox({
+  src,
+  width,
+  height,
+  offset,
+  onMove,
+  onResize,
+  selected,
+  onSelect,
+}: {
+  src: string;
+  width: number;
+  height: number;
+  offset: { x: number; y: number };
+  onMove: (pos: { x: number; y: number }) => void;
+  onResize: (w: number, h: number) => void;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const startDrag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    onSelect();
+
+    const scale = getCanvasScale(target);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initX = offset.x;
+    const initY = offset.y;
+
+    const onPointerMove = (ev: PointerEvent) => {
+      onMove({
+        x: Math.round(initX + (ev.clientX - startX) / scale),
+        y: Math.round(initY + (ev.clientY - startY) / scale),
+      });
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      try {
+        target.releasePointerCapture(ev.pointerId);
+      } catch {}
+      target.removeEventListener("pointermove", onPointerMove);
+      target.removeEventListener("pointerup", onPointerUp);
+    };
+
+    target.addEventListener("pointermove", onPointerMove);
+    target.addEventListener("pointerup", onPointerUp);
+  };
+
+  const startResize = (e: React.PointerEvent, corner: "nw" | "ne" | "sw" | "se") => {
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+
+    const scale = getCanvasScale(target);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initW = width;
+    const initH = height;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startX) / scale;
+      const dy = (ev.clientY - startY) / scale;
+      const newW = corner.includes("e") ? Math.max(32, initW + dx) : Math.max(32, initW - dx);
+      const newH = corner.includes("s") ? Math.max(24, initH + dy) : Math.max(24, initH - dy);
+      onResize(Math.round(newW), Math.round(newH));
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      try {
+        target.releasePointerCapture(ev.pointerId);
+      } catch {}
+      target.removeEventListener("pointermove", onMove);
+      target.removeEventListener("pointerup", onUp);
+    };
+
+    target.addEventListener("pointermove", onMove);
+    target.addEventListener("pointerup", onUp);
+  };
+
+  return (
+    <div
+      onPointerDown={startDrag}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+      style={{
+        width: `${width}px`,
+        height: `${height}px`,
+        transform: `translate(${offset.x}px, ${offset.y}px)`,
+        position: "relative",
+        zIndex: selected ? 35 : 20,
+      }}
+      className={`group select-none inline-block touch-none cursor-move ${
+        selected ? "ring-2 ring-blue-600" : "hover:ring-1 hover:ring-blue-400/70"
+      }`}
+    >
+      <img src={src} alt="Logo" className="w-full h-full object-contain pointer-events-none" />
+      {(["nw", "ne", "sw", "se"] as const).map((corner) => {
+        const pos =
+          corner === "nw"
+            ? "-top-3 -left-3 cursor-nwse-resize"
+            : corner === "ne"
+            ? "-top-3 -right-3 cursor-nesw-resize"
+            : corner === "sw"
+            ? "-bottom-3 -left-3 cursor-nesw-resize"
+            : "-bottom-3 -right-3 cursor-nwse-resize";
+        return (
+          <div
+            key={corner}
+            onPointerDown={(e) => startResize(e, corner)}
+            className={`no-print touch-none absolute w-6 h-6 md:w-4 md:h-4 bg-white border-2 border-blue-600 rounded-full shadow-md transition-opacity ${pos} ${
+              selected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+            }`}
+          />
+        );
+      })}
+      {selected && (
+        <div className="no-print -top-7 left-0 absolute bg-blue-600 text-white text-[10px] font-mono px-2 py-0.5 rounded-full shadow whitespace-nowrap">
+          {width} × {height}px
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ========================================================================= */
+/* 5. CANVA-GRADE FREE ELEMENT (Zoom-Aware 1:1 Touch Drag & 4-Corner Resize) */
+/* ========================================================================= */
+export function FreeCanvasElement({
+  el,
+  selected,
+  onSelect,
+  onChange,
+  onDelete,
+  onDuplicate,
+  accentColor = "#0c3b75",
+  formatMoney = (n: number) => `$${n.toFixed(2)}`,
+}: {
+  el: CanvasElement;
+  selected: boolean;
+  onSelect: () => void;
+  onChange: (patch: Partial<CanvasElement>) => void;
+  onDelete: () => void;
+  onDuplicate: () => void;
+  accentColor?: string;
+  formatMoney?: (n: number) => string;
+}) {
+  const [editingText, setEditingText] = useState(false);
+
+  const startDrag = (e: React.PointerEvent) => {
+    if (editingText) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    onSelect();
+
+    const scale = getCanvasScale(target);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initX = el.x;
+    const initY = el.y;
+
+    const onMove = (ev: PointerEvent) => {
+      onChange({
+        x: Math.max(0, Math.round(initX + (ev.clientX - startX) / scale)),
+        y: Math.max(0, Math.round(initY + (ev.clientY - startY) / scale)),
+      });
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      try {
+        target.releasePointerCapture(ev.pointerId);
+      } catch {}
+      target.removeEventListener("pointermove", onMove);
+      target.removeEventListener("pointerup", onUp);
+    };
+
+    target.addEventListener("pointermove", onMove);
+    target.addEventListener("pointerup", onUp);
+  };
+
+  const startResize = (e: React.PointerEvent, corner: "nw" | "ne" | "sw" | "se") => {
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+
+    const scale = getCanvasScale(target);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initW = el.width;
+    const initH = el.height;
+    const initX = el.x;
+    const initY = el.y;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startX) / scale;
+      const dy = (ev.clientY - startY) / scale;
+      const newW = corner.includes("e") ? Math.max(60, initW + dx) : Math.max(60, initW - dx);
+      const newH = corner.includes("s") ? Math.max(24, initH + dy) : Math.max(24, initH - dy);
+      const newX = corner.includes("w") ? initX + (initW - newW) : initX;
+      const newY = corner.includes("n") ? initY + (initH - newH) : initY;
+      onChange({
+        x: Math.max(0, Math.round(newX)),
+        y: Math.max(0, Math.round(newY)),
+        width: Math.round(newW),
+        height: Math.round(newH),
+      });
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      try {
+        target.releasePointerCapture(ev.pointerId);
+      } catch {}
+      target.removeEventListener("pointermove", onMove);
+      target.removeEventListener("pointerup", onUp);
+    };
+
+    target.addEventListener("pointermove", onMove);
+    target.addEventListener("pointerup", onUp);
+  };
+
+  return (
+    <div
+      onPointerDown={el.type === "table" ? undefined : startDrag}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        if (el.type === "text" || el.type === "badge") setEditingText(true);
+      }}
+      style={{
+        position: "absolute",
+        left: `${el.x}px`,
+        top: `${el.y}px`,
+        width: `${el.width}px`,
+        height: el.type === "text" || el.type === "table" ? "auto" : `${el.height}px`,
+        minHeight: el.type === "table" ? undefined : `${el.height}px`,
+        fontFamily: el.fontFamily,
+        fontSize: `${el.fontSize}px`,
+        color: el.color,
+        backgroundColor: el.bgColor || "transparent",
+        borderRadius: `${el.borderRadius || 0}px`,
+        opacity: el.opacity ?? 1,
+        zIndex: selected ? 45 : 25,
+      }}
+      className={`group select-none ${
+        el.type === "table" ? "" : editingText ? "cursor-text touch-none" : "cursor-move touch-none"
+      } ${selected ? "ring-2 ring-blue-600" : "hover:ring-1 hover:ring-blue-400/80"}`}
+    >
+      {/* Persistent Touch Action Pill Bar Whenever Selected */}
+      {selected && (
         <div
-          className="absolute top-0 left-0 right-0 h-2.5"
-          style={{ backgroundColor: data.accentColor }}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="no-print -top-10 left-0 absolute bg-slate-900 text-white rounded-full shadow-xl px-3 py-1.5 flex items-center gap-3 text-xs whitespace-nowrap z-50 border border-slate-700"
+        >
+          <button
+            type="button"
+            onPointerDown={startDrag}
+            className="touch-none select-none cursor-grab active:cursor-grabbing flex items-center gap-1.5 text-emerald-400 font-bold"
+          >
+            <GripHorizontal className="w-4 h-4" /> Drag
+          </button>
+          {(el.type === "text" || el.type === "badge") && (
+            <button
+              type="button"
+              onClick={() => setEditingText(!editingText)}
+              className="text-blue-300 font-semibold underline"
+            >
+              {editingText ? "Done" : "Edit"}
+            </button>
+          )}
+          <button type="button" onClick={onDuplicate} className="hover:text-blue-300" title="Duplicate">
+            <Copy className="w-3.5 h-3.5" />
+          </button>
+          <button type="button" onClick={onDelete} className="hover:text-red-400" title="Delete">
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {el.type === "image" && (
+        <img
+          src={el.content}
+          alt="Canvas Element"
+          className="w-full h-full object-contain pointer-events-none"
         />
       )}
 
-      <div className="space-y-6 flex flex-col">
-        {data.sectionOrder.map((secId, idx) => renderSection(secId, idx))}
-      </div>
-
-      {data.freeElements.map((el) => (
-        <FreeCanvasElement
-          key={el.id}
-          el={el}
-          selected={selectedElementId === el.id}
-          onSelect={() => {
-            onSelectBlock(null);
-            onSelectElementId(el.id);
+      {(el.type === "text" || el.type === "badge") && (
+        <div
+          contentEditable={editingText}
+          suppressContentEditableWarning
+          onBlur={(e) => {
+            setEditingText(false);
+            onChange({ content: e.currentTarget.innerHTML });
           }}
-          onChange={(patch) => updateFreeElement(el.id, patch)}
-          onDelete={() => deleteFreeElement(el.id)}
-          onDuplicate={() => duplicateFreeElement(el)}
-          accentColor={data.accentColor}
-          formatMoney={formatMoney}
+          dangerouslySetInnerHTML={{ __html: el.content }}
+          className={`w-full h-full outline-none px-2 py-1 ${
+            el.type === "badge"
+              ? "flex items-center justify-center font-bold tracking-wider uppercase"
+              : ""
+          }`}
         />
-      ))}
+      )}
+
+      {el.type === "divider" && (
+        <div className="w-full h-full" style={{ backgroundColor: el.color }} />
+      )}
+
+      {el.type === "table" && el.tableData && (
+        <div className="w-full">
+          <UniversalSpreadsheetTable
+            table={el.tableData}
+            onChange={(nextTable) => onChange({ tableData: nextTable })}
+            accentColor={accentColor}
+            formatMoney={formatMoney}
+            compact
+            allowRowHighlight
+          />
+        </div>
+      )}
+
+      {(["nw", "ne", "sw", "se"] as const).map((corner) => {
+        const pos =
+          corner === "nw"
+            ? "-top-3 -left-3 cursor-nwse-resize"
+            : corner === "ne"
+            ? "-top-3 -right-3 cursor-nesw-resize"
+            : corner === "sw"
+            ? "-bottom-3 -left-3 cursor-nesw-resize"
+            : "-bottom-3 -right-3 cursor-nwse-resize";
+        return (
+          <div
+            key={corner}
+            onPointerDown={(e) => startResize(e, corner)}
+            className={`no-print touch-none absolute w-6 h-6 md:w-4 md:h-4 bg-white border-2 border-blue-600 rounded-full shadow-md transition-opacity ${pos} ${
+              selected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+            }`}
+          />
+        );
+      })}
     </div>
   );
 }
