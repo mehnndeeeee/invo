@@ -1,9 +1,197 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { Trash2, Copy, Move } from "lucide-react";
+import { Trash2, Copy, Move, FunctionSquare } from "lucide-react";
 import { InvoiceData, CanvasElement } from "@/lib/invoice-engine";
 
+/* ========================================================================= */
+/* 1. MOVABLE CONTAINER WRAPPER (For Totals Box, Payment Box, etc.)          */
+/* ========================================================================= */
+export function MovableContainer({
+  containerKey,
+  offsets,
+  onMove,
+  selected,
+  onSelect,
+  children,
+  className = "",
+}: {
+  containerKey: string;
+  offsets?: Record<string, { x: number; y: number }>;
+  onMove: (key: string, pos: { x: number; y: number }) => void;
+  selected: boolean;
+  onSelect: () => void;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const pos = offsets?.[containerKey] || { x: 0, y: 0 };
+
+  const startDrag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onSelect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initX = pos.x;
+    const initY = pos.y;
+
+    const onPointerMove = (ev: PointerEvent) => {
+      onMove(containerKey, {
+        x: Math.round(initX + (ev.clientX - startX)),
+        y: Math.round(initY + (ev.clientY - startY)),
+      });
+    };
+
+    const onPointerUp = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+  };
+
+  return (
+    <div
+      style={{
+        transform:
+          pos.x !== 0 || pos.y !== 0 ? `translate(${pos.x}px, ${pos.y}px)` : undefined,
+        marginBottom: pos.y > 0 ? `${pos.y}px` : undefined,
+        position: "relative",
+        zIndex: selected ? 35 : "auto",
+      }}
+      className={`group/box relative transition-shadow ${
+        selected ? "ring-2 ring-blue-500/80 rounded-md" : ""
+      } ${className}`}
+    >
+      <button
+        type="button"
+        onPointerDown={startDrag}
+        title="Drag entire container anywhere"
+        className={`no-print touch-none cursor-grab active:cursor-grabbing -top-5 right-0 absolute bg-slate-900 text-white rounded px-2 py-0.5 shadow flex items-center gap-1 text-[10px] font-semibold transition-opacity z-40 ${
+          selected ? "opacity-100" : "opacity-0 group-hover/box:opacity-100"
+        }`}
+      >
+        <Move className="w-2.5 h-2.5" /> Move Box
+      </button>
+      {children}
+    </div>
+  );
+}
+
+/* ========================================================================= */
+/* 2. GOOGLE SHEETS / EXCEL LIVE FORMULA CELL                                */
+/* ========================================================================= */
+export function SpreadsheetCell({
+  coord,
+  rawValue,
+  displayValue,
+  align = "left",
+  isCurrency = false,
+  formatMoney,
+  onCommit,
+  className = "",
+  style,
+}: {
+  coord: string;
+  rawValue: string;
+  displayValue: string | number;
+  align?: "left" | "center" | "right";
+  isCurrency?: boolean;
+  formatMoney: (n: number) => string;
+  onCommit: (nextRaw: string) => void;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(rawValue);
+
+  useEffect(() => {
+    if (!editing) setDraft(rawValue);
+  }, [rawValue, editing]);
+
+  const commit = () => {
+    setEditing(false);
+    if (draft !== rawValue) {
+      onCommit(draft);
+    }
+  };
+
+  const isFormula = rawValue.trim().startsWith("=");
+  const isError = displayValue === "#ERR";
+
+  if (editing) {
+    return (
+      <div className="relative w-full" onClick={(e) => e.stopPropagation()}>
+        <div className="no-print -top-5 left-0 absolute bg-slate-900 text-white text-[9px] font-mono px-1.5 py-0.5 rounded shadow z-50 flex items-center gap-1">
+          <FunctionSquare className="w-2.5 h-2.5 text-emerald-400" />
+          <span>{coord}</span>
+        </div>
+        <input
+          autoFocus
+          type="text"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commit();
+            } else if (e.key === "Escape") {
+              setDraft(rawValue);
+              setEditing(false);
+            }
+          }}
+          placeholder="Value or =C1*D1"
+          className={`w-full bg-blue-50 text-slate-900 outline-none ring-2 ring-blue-500 rounded px-1.5 py-0.5 font-mono text-xs ${
+            align === "right"
+              ? "text-right"
+              : align === "center"
+              ? "text-center"
+              : "text-left"
+          }`}
+        />
+      </div>
+    );
+  }
+
+  let rendered: React.ReactNode = displayValue;
+  if (typeof displayValue === "number") {
+    rendered = isCurrency ? formatMoney(displayValue) : String(displayValue);
+  } else if (typeof displayValue === "string" && displayValue.includes("<")) {
+    rendered = <span dangerouslySetInnerHTML={{ __html: displayValue }} />;
+  }
+
+  return (
+    <div
+      onClick={(e) => {
+        e.stopPropagation();
+        setEditing(true);
+      }}
+      title={`${coord}: ${rawValue || "Empty"} (Tap to edit or enter =formula)`}
+      style={style}
+      className={`cursor-text min-h-[20px] rounded px-1 -mx-1 hover:bg-blue-50/70 hover:ring-1 hover:ring-blue-400 transition-colors relative group/cell ${
+        align === "right"
+          ? "text-right"
+          : align === "center"
+          ? "text-center"
+          : "text-left"
+      } ${isError ? "text-red-600 font-bold bg-red-50" : ""} ${className}`}
+    >
+      {isFormula && (
+        <span
+          className="no-print absolute top-0 right-0 w-1.5 h-1.5 bg-emerald-500 rounded-full opacity-70"
+          title={`Formula: ${rawValue}`}
+        />
+      )}
+      {rendered || <span className="opacity-25 italic text-[11px]">—</span>}
+    </div>
+  );
+}
+
+/* ========================================================================= */
+/* 3. UNIVERSAL MOVABLE + RICH EDITABLE TEXT                                 */
+/* ========================================================================= */
 export function StyledEditable({
   blockKey,
   html,
@@ -180,6 +368,9 @@ export function EditableNumber({
   );
 }
 
+/* ========================================================================= */
+/* 4. MOVABLE + 4-CORNER TOUCH RESIZABLE LOGO BOX                            */
+/* ========================================================================= */
 export function ResizableLogoBox({
   src,
   width,
@@ -296,6 +487,9 @@ export function ResizableLogoBox({
   );
 }
 
+/* ========================================================================= */
+/* 5. FREE-FORM DRAGGABLE & 4-CORNER TOUCH RESIZABLE ELEMENT                 */
+/* ========================================================================= */
 export function FreeCanvasElement({
   el,
   selected,

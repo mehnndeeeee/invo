@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Plus, Trash2, ArrowUp, ArrowDown, GripVertical } from "lucide-react";
+import { Plus, Trash2, ArrowUp, ArrowDown, GripVertical, X } from "lucide-react";
 import {
   InvoiceData,
   SectionId,
@@ -9,16 +9,20 @@ import {
   SummaryRow,
   CanvasElement,
   DEFAULT_LABELS,
+  colIndexToLetter,
 } from "@/lib/invoice-engine";
 import {
   StyledEditable,
   EditableNumber,
   ResizableLogoBox,
   FreeCanvasElement,
+  SpreadsheetCell,
+  MovableContainer,
 } from "./CanvaPrimitives";
 
 interface CanvaCanvasProps {
   data: InvoiceData;
+  displayGrid: Record<string, Record<string, string | number>>;
   rawSubtotal: number;
   computedRows: Record<string, { amount: number; error: boolean }>;
   taxAmount: number;
@@ -30,7 +34,10 @@ interface CanvaCanvasProps {
   selectedElementId: string | null;
   onSelectElementId: (id: string | null) => void;
   updateField: <K extends keyof InvoiceData>(field: K, value: InvoiceData[K]) => void;
-  updateItem: (id: string, field: keyof LineItem, val: string | number | boolean) => void;
+  updateCell: (itemId: string, colId: string, rawVal: string) => void;
+  addColumn: () => void;
+  removeColumn: (colId: string) => void;
+  updateColumnLabel: (colId: string, label: string) => void;
   moveItem: (index: number, dir: -1 | 1) => void;
   removeItem: (id: string) => void;
   addItem: () => void;
@@ -43,6 +50,7 @@ interface CanvaCanvasProps {
 
 export function CanvaInvoiceSheet({
   data,
+  displayGrid,
   rawSubtotal,
   computedRows,
   taxAmount,
@@ -54,7 +62,10 @@ export function CanvaInvoiceSheet({
   selectedElementId,
   onSelectElementId,
   updateField,
-  updateItem,
+  updateCell,
+  addColumn,
+  removeColumn,
+  updateColumnLabel,
   moveItem,
   removeItem,
   addItem,
@@ -115,7 +126,9 @@ export function CanvaInvoiceSheet({
     ]);
   };
 
-  // SIGNATURE TEMPLATE: "TSW"
+  // =========================================================================
+  // SIGNATURE TEMPLATE: "TSW" (Auto-sizing height + Dynamic Excel Grid)
+  // =========================================================================
   if (data.template === "tsw") {
     const issueDateVal = data.metaFields?.[2]?.value || data.metaFields?.[0]?.value || "";
 
@@ -130,11 +143,11 @@ export function CanvaInvoiceSheet({
           fontFamily: data.globalFont,
           fontSize: `${data.baseFontSize}px`,
         }}
-        className="relative w-full max-w-[816px] min-h-[1056px] bg-white shadow-2xl rounded-xs flex flex-row overflow-hidden"
+        className="relative w-full max-w-[816px] bg-white shadow-2xl rounded-xs flex flex-row overflow-visible"
       >
         <div className="w-5 shrink-0" style={{ backgroundColor: data.accentColor }} />
 
-        <div className="flex-1 p-9 flex flex-col justify-between space-y-5">
+        <div className="flex-1 p-9 flex flex-col space-y-6">
           {/* TOP HEADER */}
           <div className="space-y-3">
             <div className="grid grid-cols-12 gap-4 items-start">
@@ -389,117 +402,113 @@ export function CanvaInvoiceSheet({
             </div>
           </div>
 
-          {/* TSW TABLE */}
-          <div className="flex-1">
+          {/* DYNAMIC SPREADSHEET TABLE (Add/Delete Columns + Live =Formulas in Every Cell) */}
+          <div>
             <table className="w-full border-collapse text-xs">
               <thead>
                 <tr className="text-white" style={{ backgroundColor: data.accentColor }}>
-                  <th className="py-2 px-2 text-center w-11 font-bold border border-slate-400">
-                    <StyledEditable
-                      blockKey="colSr"
-                      html={labels.colSr}
-                      onChange={(v) => updateLabel("colSr", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      darkBg
-                      movable={false}
-                    />
+                  {data.columns.map((col, cIdx) => {
+                    const colLetter = colIndexToLetter(cIdx);
+                    return (
+                      <th
+                        key={col.id}
+                        style={{ width: col.width }}
+                        className={`group/col relative py-2 px-2.5 font-bold border border-slate-400 ${
+                          col.align === "right"
+                            ? "text-right"
+                            : col.align === "center"
+                            ? "text-center"
+                            : "text-left"
+                        }`}
+                      >
+                        <span className="no-print opacity-0 group-hover/col:opacity-100 absolute -top-4 left-1 bg-slate-900 text-emerald-400 font-mono text-[9px] px-1 rounded">
+                          Col {colLetter}
+                        </span>
+                        {data.columns.length > 2 && !col.isRowIndex && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeColumn(col.id);
+                            }}
+                            title={`Delete column ${colLetter}`}
+                            className="no-print opacity-0 group-hover/col:opacity-100 absolute -top-4 right-0 bg-red-600 text-white rounded-full p-0.5 shadow"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                        <StyledEditable
+                          blockKey={`col-hdr-${col.id}`}
+                          html={col.label}
+                          onChange={(v) => updateColumnLabel(col.id, v)}
+                          data={data}
+                          selectedBlock={selectedBlock}
+                          onSelectBlock={selectTextBlock}
+                          darkBg
+                          movable={false}
+                        />
+                      </th>
+                    );
+                  })}
+                  <th className="no-print w-16 bg-white pl-1.5 text-left align-middle">
+                    <button
+                      type="button"
+                      onClick={addColumn}
+                      title="Add new spreadsheet column"
+                      className="text-[10px] font-bold text-slate-500 hover:text-blue-600 border border-dashed border-slate-300 hover:border-blue-400 rounded px-1.5 py-1 flex items-center gap-0.5 whitespace-nowrap"
+                    >
+                      <Plus className="w-3 h-3" /> Col
+                    </button>
                   </th>
-                  <th className="py-2 px-3 text-left font-bold border border-slate-400">
-                    <StyledEditable
-                      blockKey="colDesc"
-                      html={labels.colDesc}
-                      onChange={(v) => updateLabel("colDesc", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      darkBg
-                      movable={false}
-                    />
-                  </th>
-                  <th className="py-2 px-2.5 text-center w-20 font-bold border border-slate-400">
-                    <StyledEditable
-                      blockKey="colQty"
-                      html={labels.colQty}
-                      onChange={(v) => updateLabel("colQty", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      darkBg
-                      movable={false}
-                    />
-                  </th>
-                  <th className="py-2 px-3 text-right w-28 font-bold border border-slate-400">
-                    <StyledEditable
-                      blockKey="colRate"
-                      html={labels.colRate}
-                      onChange={(v) => updateLabel("colRate", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      darkBg
-                      movable={false}
-                    />
-                  </th>
-                  <th className="py-2 px-3 text-right w-32 font-bold border border-slate-400">
-                    <StyledEditable
-                      blockKey="colTotal"
-                      html={labels.colTotal}
-                      onChange={(v) => updateLabel("colTotal", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      darkBg
-                      movable={false}
-                    />
-                  </th>
-                  <th className="no-print w-12 bg-white"></th>
                 </tr>
               </thead>
               <tbody>
-                {data.items.map((item, idx) => (
+                {data.items.map((item, rIdx) => (
                   <tr key={item.id} className="group/row hover:bg-slate-50/80">
-                    <td
-                      className="py-2 px-2 text-center font-bold border border-slate-400"
-                      style={{ color: data.accentColor }}
-                    >
-                      {idx + 1}
-                    </td>
-                    <td className="py-2 px-3 text-slate-900 border border-slate-400">
-                      <StyledEditable
-                        blockKey={`item-desc-${item.id}`}
-                        html={item.description}
-                        onChange={(v) => updateItem(item.id, "description", v)}
-                        data={data}
-                        selectedBlock={selectedBlock}
-                        onSelectBlock={selectTextBlock}
-                        movable={false}
-                      />
-                    </td>
-                    <td className="py-2 px-2.5 text-center text-slate-800 border border-slate-400">
-                      <EditableNumber
-                        value={item.qty}
-                        onChange={(v) => updateItem(item.id, "qty", v)}
-                        formatDisplay={(n) => String(n)}
-                      />
-                    </td>
-                    <td className="py-2 px-3 text-right text-slate-800 border border-slate-400">
-                      <EditableNumber
-                        value={item.rate}
-                        onChange={(v) => updateItem(item.id, "rate", v)}
-                        formatDisplay={formatMoney}
-                      />
-                    </td>
-                    <td className="py-2 px-3 text-right font-semibold text-slate-900 border border-slate-400">
-                      {formatMoney(item.qty * item.rate)}
-                    </td>
+                    {data.columns.map((col, cIdx) => {
+                      const coord = `${colIndexToLetter(cIdx)}${rIdx + 1}`;
+                      const rawVal = item.cells?.[col.id] ?? "";
+                      const dispVal = displayGrid[item.id]?.[col.id] ?? rawVal;
+
+                      if (col.isRowIndex) {
+                        return (
+                          <td
+                            key={col.id}
+                            className="py-2 px-2 text-center font-bold border border-slate-400"
+                            style={{ color: data.accentColor }}
+                          >
+                            {rIdx + 1}
+                          </td>
+                        );
+                      }
+
+                      return (
+                        <td
+                          key={col.id}
+                          className={`py-2 px-2.5 border border-slate-400 ${
+                            cIdx === data.columns.length - 1
+                              ? "font-semibold text-slate-900"
+                              : "text-slate-800"
+                          }`}
+                        >
+                          <SpreadsheetCell
+                            coord={coord}
+                            rawValue={rawVal}
+                            displayValue={dispVal}
+                            align={col.align}
+                            isCurrency={col.isCurrency}
+                            formatMoney={formatMoney}
+                            onCommit={(nextRaw) => updateCell(item.id, col.id, nextRaw)}
+                          />
+                        </td>
+                      );
+                    })}
                     <td className="no-print pl-1.5 text-right">
                       <div className="opacity-0 group-hover/row:opacity-100 flex items-center justify-end gap-1">
-                        <button onClick={() => moveItem(idx, -1)}>
+                        <button onClick={() => moveItem(rIdx, -1)}>
                           <ArrowUp className="w-3 h-3" />
                         </button>
-                        <button onClick={() => moveItem(idx, 1)}>
+                        <button onClick={() => moveItem(rIdx, 1)}>
                           <ArrowDown className="w-3 h-3" />
                         </button>
                         <button onClick={() => removeItem(item.id)}>
@@ -511,172 +520,195 @@ export function CanvaInvoiceSheet({
                 ))}
               </tbody>
             </table>
-            <div className="no-print pt-1.5">
+            <div className="no-print pt-1.5 flex items-center justify-between">
               <button
                 onClick={addItem}
                 className="text-xs text-slate-400 hover:text-slate-800 flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" /> Add item row
               </button>
+              <span className="text-[10px] text-slate-400">
+                Tip: Type <code className="bg-slate-100 px-1 rounded">=C1*D1</code> or{" "}
+                <code className="bg-slate-100 px-1 rounded">=SUM(E1:E3)</code> in any cell
+              </span>
             </div>
           </div>
 
-          {/* TSW FOOTER & TOTALS */}
-          <div className="grid grid-cols-12 gap-5 items-start pt-1">
-            <div className="col-span-6 space-y-5 text-center px-2 pt-1">
-              <div className="space-y-1 flex flex-col items-center">
-                <StyledEditable
-                  blockKey="paymentHeading"
-                  html={labels.paymentHeading}
-                  onChange={(v) => updateLabel("paymentHeading", v)}
-                  data={data}
-                  selectedBlock={selectedBlock}
-                  onSelectBlock={selectTextBlock}
-                  onMoveBlock={moveBlock}
-                  className="font-extrabold italic"
-                  style={{ fontSize: "13px", color: data.accentColor }}
-                />
-                <StyledEditable
-                  blockKey="paymentDetails"
-                  html={data.paymentDetails}
-                  onChange={(v) => updateField("paymentDetails", v)}
-                  data={data}
-                  selectedBlock={selectedBlock}
-                  onSelectBlock={selectTextBlock}
-                  onMoveBlock={moveBlock}
-                  className="text-slate-900 leading-relaxed"
-                  style={{ fontSize: "12px" }}
-                />
-              </div>
+          {/* BOTTOM SPLIT: MOVABLE PAYMENT CONTAINER (LEFT) & MOVABLE TOTALS CONTAINER (RIGHT) */}
+          <div className="grid grid-cols-12 gap-5 items-start pt-2">
+            {/* Movable Payment & Thank You Container */}
+            <div className="col-span-6">
+              <MovableContainer
+                containerKey="box_payment"
+                offsets={data.blockOffsets}
+                onMove={moveBlock}
+                selected={selectedBlock === "box_payment"}
+                onSelect={() => selectTextBlock("box_payment")}
+                className="space-y-4 text-center px-2 pt-1"
+              >
+                <div className="space-y-1 flex flex-col items-center">
+                  <StyledEditable
+                    blockKey="paymentHeading"
+                    html={labels.paymentHeading}
+                    onChange={(v) => updateLabel("paymentHeading", v)}
+                    data={data}
+                    selectedBlock={selectedBlock}
+                    onSelectBlock={selectTextBlock}
+                    onMoveBlock={moveBlock}
+                    className="font-extrabold italic"
+                    style={{ fontSize: "13px", color: data.accentColor }}
+                  />
+                  <StyledEditable
+                    blockKey="paymentDetails"
+                    html={data.paymentDetails}
+                    onChange={(v) => updateField("paymentDetails", v)}
+                    data={data}
+                    selectedBlock={selectedBlock}
+                    onSelectBlock={selectTextBlock}
+                    onMoveBlock={moveBlock}
+                    className="text-slate-900 leading-relaxed"
+                    style={{ fontSize: "12px" }}
+                  />
+                </div>
 
-              <StyledEditable
-                blockKey="thankYouFooter"
-                html={labels.thankYouFooter}
-                onChange={(v) => updateLabel("thankYouFooter", v)}
-                data={data}
-                selectedBlock={selectedBlock}
-                onSelectBlock={selectTextBlock}
-                onMoveBlock={moveBlock}
-                className="font-extrabold italic leading-snug pt-2"
-                style={{ fontSize: "12.5px", color: data.accentColor }}
-              />
+                <StyledEditable
+                  blockKey="thankYouFooter"
+                  html={labels.thankYouFooter}
+                  onChange={(v) => updateLabel("thankYouFooter", v)}
+                  data={data}
+                  selectedBlock={selectedBlock}
+                  onSelectBlock={selectTextBlock}
+                  onMoveBlock={moveBlock}
+                  className="font-extrabold italic leading-snug pt-2"
+                  style={{ fontSize: "12.5px", color: data.accentColor }}
+                />
+              </MovableContainer>
             </div>
 
+            {/* Movable Totals Container (Matches Your Attached Image) */}
             <div className="col-span-6">
-              <table className="w-full border-collapse text-xs">
-                <tbody>
-                  <tr>
-                    <td
-                      className="py-1.5 px-3 font-bold border border-slate-400"
-                      style={{ color: data.accentColor }}
-                    >
-                      <StyledEditable
-                        blockKey="subtotalLabel"
-                        html={labels.subtotalLabel}
-                        onChange={(v) => updateLabel("subtotalLabel", v)}
-                        data={data}
-                        selectedBlock={selectedBlock}
-                        onSelectBlock={selectTextBlock}
-                        movable={false}
-                      />
-                    </td>
-                    <td className="py-1.5 px-3 text-right font-semibold text-slate-900 border border-slate-400 w-32">
-                      {formatMoney(rawSubtotal)}
-                    </td>
-                  </tr>
-
-                  {data.hstEnabled && (
+              <MovableContainer
+                containerKey="box_totals"
+                offsets={data.blockOffsets}
+                onMove={moveBlock}
+                selected={selectedBlock === "box_totals"}
+                onSelect={() => selectTextBlock("box_totals")}
+              >
+                <table className="w-full border-collapse text-xs">
+                  <tbody>
                     <tr>
                       <td
                         className="py-1.5 px-3 font-bold border border-slate-400"
                         style={{ color: data.accentColor }}
                       >
-                        {data.hstLabel} ({data.hstRate}%)
+                        <StyledEditable
+                          blockKey="subtotalLabel"
+                          html={labels.subtotalLabel}
+                          onChange={(v) => updateLabel("subtotalLabel", v)}
+                          data={data}
+                          selectedBlock={selectedBlock}
+                          onSelectBlock={selectTextBlock}
+                          movable={false}
+                        />
                       </td>
-                      <td className="py-1.5 px-3 text-right font-semibold text-slate-900 border border-slate-400">
-                        {formatMoney(taxAmount)}
-                      </td>
-                    </tr>
-                  )}
-
-                  <tr className="text-white" style={{ backgroundColor: data.accentColor }}>
-                    <td className="py-2 px-3 font-extrabold text-center border border-slate-400">
-                      <StyledEditable
-                        blockKey="grandTotalLabel"
-                        html={labels.grandTotalLabel}
-                        onChange={(v) => updateLabel("grandTotalLabel", v)}
-                        data={data}
-                        selectedBlock={selectedBlock}
-                        onSelectBlock={selectTextBlock}
-                        darkBg
-                        movable={false}
-                      />
-                    </td>
-                    <td className="py-2 px-3 text-right font-extrabold border border-slate-400">
-                      {formatMoney(totalWithTax)}
-                    </td>
-                  </tr>
-
-                  {data.summaryRows.map((row) => (
-                    <tr key={row.id} className="group">
-                      <td
-                        className="py-1.5 px-3 font-extrabold text-center border border-slate-400"
-                        style={{ color: data.accentColor }}
-                      >
-                        <div className="flex items-center justify-center gap-1">
-                          <span
-                            contentEditable
-                            suppressContentEditableWarning
-                            onBlur={(e) =>
-                              updateSummaryRow(row.id, {
-                                label: e.currentTarget.textContent || row.label,
-                              })
-                            }
-                            className="outline-none"
-                          >
-                            {row.label}
-                          </span>
-                          <button
-                            onClick={() => removeSummaryRow(row.id)}
-                            className="no-print opacity-0 group-hover:opacity-100 text-red-400"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      </td>
-                      <td className="py-1.5 px-3 text-right font-semibold text-slate-900 border border-slate-400">
-                        {row.mode === "fixed" ? (
-                          <EditableNumber
-                            value={row.value}
-                            onChange={(v) => updateSummaryRow(row.id, { value: v })}
-                            formatDisplay={formatMoney}
-                          />
-                        ) : (
-                          formatMoney(computedRows[row.id]?.amount ?? 0)
-                        )}
+                      <td className="py-1.5 px-3 text-right font-semibold text-slate-900 border border-slate-400 w-32">
+                        {formatMoney(rawSubtotal)}
                       </td>
                     </tr>
-                  ))}
 
-                  <tr className="text-white" style={{ backgroundColor: data.accentColor }}>
-                    <td className="py-2 px-3 font-extrabold text-center border border-slate-400">
-                      <StyledEditable
-                        blockKey="balanceDueLabel"
-                        html={labels.balanceDueLabel}
-                        onChange={(v) => updateLabel("balanceDueLabel", v)}
-                        data={data}
-                        selectedBlock={selectedBlock}
-                        onSelectBlock={selectTextBlock}
-                        darkBg
-                        movable={false}
-                      />
-                    </td>
-                    <td className="py-2 px-3 text-right font-extrabold border border-slate-400">
-                      {formatMoney(balanceDue)}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                    {data.hstEnabled && (
+                      <tr>
+                        <td
+                          className="py-1.5 px-3 font-bold border border-slate-400"
+                          style={{ color: data.accentColor }}
+                        >
+                          {data.hstLabel} ({data.hstRate}%)
+                        </td>
+                        <td className="py-1.5 px-3 text-right font-semibold text-slate-900 border border-slate-400">
+                          {formatMoney(taxAmount)}
+                        </td>
+                      </tr>
+                    )}
+
+                    <tr className="text-white" style={{ backgroundColor: data.accentColor }}>
+                      <td className="py-2 px-3 font-extrabold text-center border border-slate-400">
+                        <StyledEditable
+                          blockKey="grandTotalLabel"
+                          html={labels.grandTotalLabel}
+                          onChange={(v) => updateLabel("grandTotalLabel", v)}
+                          data={data}
+                          selectedBlock={selectedBlock}
+                          onSelectBlock={selectTextBlock}
+                          darkBg
+                          movable={false}
+                        />
+                      </td>
+                      <td className="py-2 px-3 text-right font-extrabold border border-slate-400">
+                        {formatMoney(totalWithTax)}
+                      </td>
+                    </tr>
+
+                    {data.summaryRows.map((row) => (
+                      <tr key={row.id} className="group">
+                        <td
+                          className="py-1.5 px-3 font-extrabold text-center border border-slate-400"
+                          style={{ color: data.accentColor }}
+                        >
+                          <div className="flex items-center justify-center gap-1">
+                            <span
+                              contentEditable
+                              suppressContentEditableWarning
+                              onBlur={(e) =>
+                                updateSummaryRow(row.id, {
+                                  label: e.currentTarget.textContent || row.label,
+                                })
+                              }
+                              className="outline-none"
+                            >
+                              {row.label}
+                            </span>
+                            <button
+                              onClick={() => removeSummaryRow(row.id)}
+                              className="no-print opacity-0 group-hover:opacity-100 text-red-400"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </td>
+                        <td className="py-1.5 px-3 text-right font-semibold text-slate-900 border border-slate-400">
+                          {row.mode === "fixed" ? (
+                            <EditableNumber
+                              value={row.value}
+                              onChange={(v) => updateSummaryRow(row.id, { value: v })}
+                              formatDisplay={formatMoney}
+                            />
+                          ) : (
+                            formatMoney(computedRows[row.id]?.amount ?? 0)
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+
+                    <tr className="text-white" style={{ backgroundColor: data.accentColor }}>
+                      <td className="py-2 px-3 font-extrabold text-center border border-slate-400">
+                        <StyledEditable
+                          blockKey="balanceDueLabel"
+                          html={labels.balanceDueLabel}
+                          onChange={(v) => updateLabel("balanceDueLabel", v)}
+                          data={data}
+                          selectedBlock={selectedBlock}
+                          onSelectBlock={selectTextBlock}
+                          darkBg
+                          movable={false}
+                        />
+                      </td>
+                      <td className="py-2 px-3 text-right font-extrabold border border-slate-400">
+                        {formatMoney(balanceDue)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </MovableContainer>
             </div>
           </div>
         </div>
@@ -699,7 +731,9 @@ export function CanvaInvoiceSheet({
     );
   }
 
-  // ALL OTHER REORDERABLE TEMPLATES
+  // =========================================================================
+  // ALL OTHER REORDERABLE TEMPLATES (Executive, Corporate, Swiss, Classic, etc)
+  // =========================================================================
   const renderSection = (sectionId: SectionId, index: number) => {
     const isClassic = data.template === "classic";
     const isSwiss = data.template === "swiss";
@@ -905,112 +939,103 @@ export function CanvaInvoiceSheet({
                     color: isCorporate ? "#ffffff" : data.accentColor,
                   }}
                 >
-                  <th className="py-2.5 px-3 w-10 text-center font-bold text-[11px]">
-                    <StyledEditable
-                      blockKey="colSr"
-                      html={labels.colSr}
-                      onChange={(v) => updateLabel("colSr", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      darkBg={isCorporate}
-                      movable={false}
-                    />
+                  {data.columns.map((col, cIdx) => {
+                    const colLetter = colIndexToLetter(cIdx);
+                    return (
+                      <th
+                        key={col.id}
+                        style={{ width: col.width }}
+                        className={`group/col relative py-2.5 px-3 font-bold text-[11px] ${
+                          col.align === "right"
+                            ? "text-right"
+                            : col.align === "center"
+                            ? "text-center"
+                            : "text-left"
+                        }`}
+                      >
+                        {data.columns.length > 2 && !col.isRowIndex && (
+                          <button
+                            type="button"
+                            onClick={() => removeColumn(col.id)}
+                            title={`Delete column ${colLetter}`}
+                            className="no-print opacity-0 group-hover/col:opacity-100 absolute -top-3 right-0 bg-red-600 text-white rounded-full p-0.5 shadow"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                        <StyledEditable
+                          blockKey={`col-hdr-${col.id}`}
+                          html={col.label}
+                          onChange={(v) => updateColumnLabel(col.id, v)}
+                          data={data}
+                          selectedBlock={selectedBlock}
+                          onSelectBlock={selectTextBlock}
+                          darkBg={isCorporate}
+                          movable={false}
+                        />
+                      </th>
+                    );
+                  })}
+                  <th className="no-print w-16 bg-white pl-1.5">
+                    <button
+                      type="button"
+                      onClick={addColumn}
+                      className="text-[10px] font-bold text-slate-500 hover:text-blue-600 border border-dashed border-slate-300 rounded px-1.5 py-1 flex items-center gap-0.5"
+                    >
+                      <Plus className="w-3 h-3" /> Col
+                    </button>
                   </th>
-                  <th className="py-2.5 px-3 font-bold text-[11px] tracking-wider">
-                    <StyledEditable
-                      blockKey="colDesc"
-                      html={labels.colDesc}
-                      onChange={(v) => updateLabel("colDesc", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      darkBg={isCorporate}
-                      movable={false}
-                    />
-                  </th>
-                  <th className="py-2.5 px-3 text-right w-20 font-bold text-[11px]">
-                    <StyledEditable
-                      blockKey="colQty"
-                      html={labels.colQty}
-                      onChange={(v) => updateLabel("colQty", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      darkBg={isCorporate}
-                      movable={false}
-                    />
-                  </th>
-                  <th className="py-2.5 px-3 text-right w-28 font-bold text-[11px]">
-                    <StyledEditable
-                      blockKey="colRate"
-                      html={labels.colRate}
-                      onChange={(v) => updateLabel("colRate", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      darkBg={isCorporate}
-                      movable={false}
-                    />
-                  </th>
-                  <th className="py-2.5 px-3 text-right w-32 font-bold text-[11px]">
-                    <StyledEditable
-                      blockKey="colTotal"
-                      html={labels.colTotal}
-                      onChange={(v) => updateLabel("colTotal", v)}
-                      data={data}
-                      selectedBlock={selectedBlock}
-                      onSelectBlock={selectTextBlock}
-                      darkBg={isCorporate}
-                      movable={false}
-                    />
-                  </th>
-                  <th className="no-print w-14 bg-white"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80">
-                {data.items.map((item, idx) => (
+                {data.items.map((item, rIdx) => (
                   <tr key={item.id} className="group/row">
-                    <td className="py-3 px-3 text-center text-slate-400 font-semibold text-xs">
-                      {idx + 1}
-                    </td>
-                    <td className="py-3 px-3 text-slate-800">
-                      <StyledEditable
-                        blockKey={`item-desc-${item.id}`}
-                        html={item.description}
-                        onChange={(v) => updateItem(item.id, "description", v)}
-                        data={data}
-                        selectedBlock={selectedBlock}
-                        onSelectBlock={selectTextBlock}
-                        movable={false}
-                      />
-                    </td>
-                    <td className="py-3 px-3 text-right text-slate-600">
-                      <EditableNumber
-                        value={item.qty}
-                        onChange={(v) => updateItem(item.id, "qty", v)}
-                        formatDisplay={(n) => String(n)}
-                      />
-                    </td>
-                    <td className="py-3 px-3 text-right text-slate-600">
-                      <EditableNumber
-                        value={item.rate}
-                        onChange={(v) => updateItem(item.id, "rate", v)}
-                        formatDisplay={formatMoney}
-                      />
-                    </td>
-                    <td
-                      className="py-3 px-3 text-right font-semibold"
-                      style={{ color: isSwiss ? data.accentColor : "#0f172a" }}
-                    >
-                      {formatMoney(item.qty * item.rate)}
-                    </td>
+                    {data.columns.map((col, cIdx) => {
+                      const coord = `${colIndexToLetter(cIdx)}${rIdx + 1}`;
+                      const rawVal = item.cells?.[col.id] ?? "";
+                      const dispVal = displayGrid[item.id]?.[col.id] ?? rawVal;
+
+                      if (col.isRowIndex) {
+                        return (
+                          <td
+                            key={col.id}
+                            className="py-3 px-3 text-center text-slate-400 font-semibold text-xs"
+                          >
+                            {rIdx + 1}
+                          </td>
+                        );
+                      }
+
+                      return (
+                        <td
+                          key={col.id}
+                          className="py-3 px-3 text-slate-800"
+                          style={{
+                            color:
+                              cIdx === data.columns.length - 1 && isSwiss
+                                ? data.accentColor
+                                : undefined,
+                            fontWeight: cIdx === data.columns.length - 1 ? 600 : undefined,
+                          }}
+                        >
+                          <SpreadsheetCell
+                            coord={coord}
+                            rawValue={rawVal}
+                            displayValue={dispVal}
+                            align={col.align}
+                            isCurrency={col.isCurrency}
+                            formatMoney={formatMoney}
+                            onCommit={(nextRaw) => updateCell(item.id, col.id, nextRaw)}
+                          />
+                        </td>
+                      );
+                    })}
                     <td className="no-print py-3 px-1 text-right">
                       <div className="opacity-0 group-hover/row:opacity-100 flex items-center justify-end gap-1">
-                        <button onClick={() => moveItem(idx, -1)}>
+                        <button onClick={() => moveItem(rIdx, -1)}>
                           <ArrowUp className="w-3.5 h-3.5 text-slate-400" />
                         </button>
-                        <button onClick={() => moveItem(idx, 1)}>
+                        <button onClick={() => moveItem(rIdx, 1)}>
                           <ArrowDown className="w-3.5 h-3.5 text-slate-400" />
                         </button>
                         <button onClick={() => removeItem(item.id)}>
@@ -1035,123 +1060,141 @@ export function CanvaInvoiceSheet({
 
         {sectionId === "totals_terms" && (
           <div
-            className={`grid grid-cols-12 gap-8 pt-4 items-start ${
+            className={`grid grid-cols-12 gap-8 pt-2 items-start ${
               isSwiss ? "bg-[#ebe9e4] p-7 -mx-4 rounded-xl" : ""
             }`}
           >
-            <div className="col-span-6 space-y-4">
-              <div className="space-y-1">
-                <StyledEditable
-                  blockKey="paymentHeading"
-                  html={labels.paymentHeading}
-                  onChange={(v) => updateLabel("paymentHeading", v)}
-                  data={data}
-                  selectedBlock={selectedBlock}
-                  onSelectBlock={selectTextBlock}
-                  onMoveBlock={moveBlock}
-                  className="font-bold uppercase tracking-wider"
-                  style={{ fontSize: "11px", color: data.accentColor }}
-                />
-                <StyledEditable
-                  blockKey="paymentDetails"
-                  html={data.paymentDetails}
-                  onChange={(v) => updateField("paymentDetails", v)}
-                  data={data}
-                  selectedBlock={selectedBlock}
-                  onSelectBlock={selectTextBlock}
-                  onMoveBlock={moveBlock}
-                  className="text-slate-600 leading-relaxed"
-                  style={{ fontSize: "11.5px" }}
-                />
-              </div>
+            <div className="col-span-6">
+              <MovableContainer
+                containerKey="box_payment"
+                offsets={data.blockOffsets}
+                onMove={moveBlock}
+                selected={selectedBlock === "box_payment"}
+                onSelect={() => selectTextBlock("box_payment")}
+                className="space-y-4"
+              >
+                <div className="space-y-1">
+                  <StyledEditable
+                    blockKey="paymentHeading"
+                    html={labels.paymentHeading}
+                    onChange={(v) => updateLabel("paymentHeading", v)}
+                    data={data}
+                    selectedBlock={selectedBlock}
+                    onSelectBlock={selectTextBlock}
+                    onMoveBlock={moveBlock}
+                    className="font-bold uppercase tracking-wider"
+                    style={{ fontSize: "11px", color: data.accentColor }}
+                  />
+                  <StyledEditable
+                    blockKey="paymentDetails"
+                    html={data.paymentDetails}
+                    onChange={(v) => updateField("paymentDetails", v)}
+                    data={data}
+                    selectedBlock={selectedBlock}
+                    onSelectBlock={selectTextBlock}
+                    onMoveBlock={moveBlock}
+                    className="text-slate-600 leading-relaxed"
+                    style={{ fontSize: "11.5px" }}
+                  />
+                </div>
 
-              <div className="space-y-1">
-                <StyledEditable
-                  blockKey="notesHeading"
-                  html={labels.notesHeading}
-                  onChange={(v) => updateLabel("notesHeading", v)}
-                  data={data}
-                  selectedBlock={selectedBlock}
-                  onSelectBlock={selectTextBlock}
-                  onMoveBlock={moveBlock}
-                  className="font-bold uppercase tracking-wider"
-                  style={{ fontSize: "11px", color: data.accentColor }}
-                />
-                <StyledEditable
-                  blockKey="notes"
-                  html={data.notes}
-                  onChange={(v) => updateField("notes", v)}
-                  data={data}
-                  selectedBlock={selectedBlock}
-                  onSelectBlock={selectTextBlock}
-                  onMoveBlock={moveBlock}
-                  className="text-slate-600 leading-relaxed"
-                  style={{ fontSize: "11.5px" }}
-                />
-              </div>
+                <div className="space-y-1">
+                  <StyledEditable
+                    blockKey="notesHeading"
+                    html={labels.notesHeading}
+                    onChange={(v) => updateLabel("notesHeading", v)}
+                    data={data}
+                    selectedBlock={selectedBlock}
+                    onSelectBlock={selectTextBlock}
+                    onMoveBlock={moveBlock}
+                    className="font-bold uppercase tracking-wider"
+                    style={{ fontSize: "11px", color: data.accentColor }}
+                  />
+                  <StyledEditable
+                    blockKey="notes"
+                    html={data.notes}
+                    onChange={(v) => updateField("notes", v)}
+                    data={data}
+                    selectedBlock={selectedBlock}
+                    onSelectBlock={selectTextBlock}
+                    onMoveBlock={moveBlock}
+                    className="text-slate-600 leading-relaxed"
+                    style={{ fontSize: "11.5px" }}
+                  />
+                </div>
+              </MovableContainer>
             </div>
 
-            <div className="col-span-6 bg-slate-50/90 border border-slate-200/90 rounded-xl p-5 space-y-2.5">
-              <div className="flex justify-between text-slate-600">
-                <StyledEditable
-                  blockKey="subtotalLabel"
-                  html={labels.subtotalLabel}
-                  onChange={(v) => updateLabel("subtotalLabel", v)}
-                  data={data}
-                  selectedBlock={selectedBlock}
-                  onSelectBlock={selectTextBlock}
-                  movable={false}
-                />
-                <span className="font-medium text-slate-800">{formatMoney(rawSubtotal)}</span>
-              </div>
-
-              {data.hstEnabled && (
-                <div className="flex justify-between text-slate-600">
-                  <span>
-                    {data.hstLabel} ({data.hstRate}%)
-                  </span>
-                  <span>{formatMoney(taxAmount)}</span>
-                </div>
-              )}
-
-              {data.summaryRows.map((row) => (
-                <div
-                  key={row.id}
-                  className={`group flex justify-between items-center text-slate-600 ${
-                    row.bold ? "font-bold text-slate-900" : ""
-                  }`}
-                >
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => removeSummaryRow(row.id)}
-                      className="no-print opacity-0 group-hover:opacity-100 text-red-400"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                    <span>{row.label}</span>
-                  </div>
-                  <span>{formatMoney(computedRows[row.id]?.amount ?? 0)}</span>
-                </div>
-              ))}
-
-              <div
-                className="flex justify-between items-center text-white rounded-lg px-3.5 py-2.5 mt-2 font-extrabold"
-                style={{ backgroundColor: data.accentColor, fontSize: "15px" }}
+            <div className="col-span-6">
+              <MovableContainer
+                containerKey="box_totals"
+                offsets={data.blockOffsets}
+                onMove={moveBlock}
+                selected={selectedBlock === "box_totals"}
+                onSelect={() => selectTextBlock("box_totals")}
+                className="bg-slate-50/90 border border-slate-200/90 rounded-xl p-5 space-y-2.5"
               >
-                <StyledEditable
-                  blockKey="balanceDueLabel"
-                  html={labels.balanceDueLabel}
-                  onChange={(v) => updateLabel("balanceDueLabel", v)}
-                  data={data}
-                  selectedBlock={selectedBlock}
-                  onSelectBlock={selectTextBlock}
-                  darkBg
-                  movable={false}
-                />
-                <span>
-                  {formatMoney(balanceDue)} {data.currency}
-                </span>
-              </div>
+                <div className="flex justify-between text-slate-600">
+                  <StyledEditable
+                    blockKey="subtotalLabel"
+                    html={labels.subtotalLabel}
+                    onChange={(v) => updateLabel("subtotalLabel", v)}
+                    data={data}
+                    selectedBlock={selectedBlock}
+                    onSelectBlock={selectTextBlock}
+                    movable={false}
+                  />
+                  <span className="font-medium text-slate-800">{formatMoney(rawSubtotal)}</span>
+                </div>
+
+                {data.hstEnabled && (
+                  <div className="flex justify-between text-slate-600">
+                    <span>
+                      {data.hstLabel} ({data.hstRate}%)
+                    </span>
+                    <span>{formatMoney(taxAmount)}</span>
+                  </div>
+                )}
+
+                {data.summaryRows.map((row) => (
+                  <div
+                    key={row.id}
+                    className={`group flex justify-between items-center text-slate-600 ${
+                      row.bold ? "font-bold text-slate-900" : ""
+                    }`}
+                  >
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => removeSummaryRow(row.id)}
+                        className="no-print opacity-0 group-hover:opacity-100 text-red-400"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                      <span>{row.label}</span>
+                    </div>
+                    <span>{formatMoney(computedRows[row.id]?.amount ?? 0)}</span>
+                  </div>
+                ))}
+
+                <div
+                  className="flex justify-between items-center text-white rounded-lg px-3.5 py-2.5 mt-2 font-extrabold"
+                  style={{ backgroundColor: data.accentColor, fontSize: "15px" }}
+                >
+                  <StyledEditable
+                    blockKey="balanceDueLabel"
+                    html={labels.balanceDueLabel}
+                    onChange={(v) => updateLabel("balanceDueLabel", v)}
+                    data={data}
+                    selectedBlock={selectedBlock}
+                    onSelectBlock={selectTextBlock}
+                    darkBg
+                    movable={false}
+                  />
+                  <span>
+                    {formatMoney(balanceDue)} {data.currency}
+                  </span>
+                </div>
+              </MovableContainer>
             </div>
           </div>
         )}
@@ -1170,7 +1213,7 @@ export function CanvaInvoiceSheet({
         fontFamily: data.globalFont,
         fontSize: `${data.baseFontSize}px`,
       }}
-      className="relative w-full max-w-[816px] min-h-[1056px] bg-white shadow-2xl rounded-xs p-12 flex flex-col justify-between space-y-6"
+      className="relative w-full max-w-[816px] bg-white shadow-2xl rounded-xs p-12 flex flex-col space-y-6"
     >
       {(data.template === "executive" || data.template === "corporate") && (
         <div
@@ -1179,7 +1222,7 @@ export function CanvaInvoiceSheet({
         />
       )}
 
-      <div className="space-y-7 flex-1 flex flex-col justify-between">
+      <div className="space-y-6 flex flex-col">
         {data.sectionOrder.map((secId, idx) => renderSection(secId, idx))}
       </div>
 

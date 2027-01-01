@@ -54,11 +54,18 @@ export interface CanvasElement {
   opacity?: number;
 }
 
+export interface TableColumn {
+  id: string;
+  label: string;
+  align: "left" | "center" | "right";
+  isCurrency?: boolean;
+  isRowIndex?: boolean;
+  width?: string;
+}
+
 export interface LineItem {
   id: string;
-  description: string;
-  qty: number;
-  rate: number;
+  cells: Record<string, string>; // Maps col.id -> raw string, number, or "=C1*D1" formula
   taxable: boolean;
 }
 
@@ -107,12 +114,21 @@ export interface InvoiceData {
   hstEnabled: boolean;
   hstLabel: string;
   hstRate: number;
+  columns: TableColumn[];
   items: LineItem[];
   summaryRows: SummaryRow[];
   paymentDetails: string;
   notes: string;
   labels: Record<string, string>;
 }
+
+export const DEFAULT_COLUMNS: TableColumn[] = [
+  { id: "col_sr", label: "SR#", align: "center", isRowIndex: true, width: "48px" },
+  { id: "col_desc", label: "ITEM DESCRIPTION", align: "left" },
+  { id: "col_qty", label: "QTY.", align: "center", width: "76px" },
+  { id: "col_rate", label: "UNIT PRICE", align: "right", isCurrency: true, width: "110px" },
+  { id: "col_total", label: "TOTAL", align: "right", isCurrency: true, width: "120px" },
+];
 
 export const DEFAULT_LABELS: Record<string, string> = {
   docTitle: "INVOICE",
@@ -124,11 +140,6 @@ export const DEFAULT_LABELS: Record<string, string> = {
   customerFieldLabel: "Customer Name:",
   emailFieldLabel: "Email:",
   websiteFieldLabel: "Website:",
-  colSr: "SR#",
-  colDesc: "ITEM DESCRIPTION",
-  colQty: "QTY.",
-  colRate: "UNIT PRICE",
-  colTotal: "TOTAL",
   subtotalLabel: "Sub total",
   grandTotalLabel: "TOTAL:",
   balanceDueLabel: "REMAINING BALANCE :",
@@ -177,26 +188,39 @@ export const DEFAULT_DATA: InvoiceData = {
   hstEnabled: true,
   hstLabel: "HST",
   hstRate: 13,
+  columns: DEFAULT_COLUMNS,
   items: [
     {
       id: "1",
-      description: "Custom Sublimated Team Jerseys (Home & Away Pro Kit)",
-      qty: 25,
-      rate: 48,
+      cells: {
+        col_sr: "1",
+        col_desc: "Custom Sublimated Team Jerseys (Home & Away Pro Kit)",
+        col_qty: "25",
+        col_rate: "48",
+        col_total: "=C1*D1",
+      },
       taxable: true,
     },
     {
       id: "2",
-      description: "Embroidered Coaching Quarter-Zip Pullovers",
-      qty: 10,
-      rate: 55,
+      cells: {
+        col_sr: "2",
+        col_desc: "Embroidered Coaching Quarter-Zip Pullovers",
+        col_qty: "10",
+        col_rate: "55",
+        col_total: "=C2*D2",
+      },
       taxable: true,
     },
     {
       id: "3",
-      description: "Custom Screen-Printed Warmup Hoodies",
-      qty: 20,
-      rate: 42,
+      cells: {
+        col_sr: "3",
+        col_desc: "Custom Screen-Printed Warmup Hoodies",
+        col_qty: "20",
+        col_rate: "42",
+        col_total: "=C3*D3",
+      },
       taxable: true,
     },
   ],
@@ -217,32 +241,222 @@ export const DEFAULT_DATA: InvoiceData = {
   labels: DEFAULT_LABELS,
 };
 
-export function evaluateSpreadsheetFormula(
+/* ========================================================================= */
+/* EXCEL / GOOGLE SHEETS SPREADSHEET EVALUATOR (A1, SUM(E1:E5), AVERAGE...)  */
+/* ========================================================================= */
+export function colIndexToLetter(idx: number): string {
+  let s = "";
+  let n = idx;
+  while (n >= 0) {
+    s = String.fromCharCode((n % 26) + 65) + s;
+    n = Math.floor(n / 26) - 1;
+  }
+  return s;
+}
+
+export function letterToColIndex(letters: string): number {
+  let res = 0;
+  const up = letters.toUpperCase();
+  for (let i = 0; i < up.length; i++) {
+    res = res * 26 + (up.charCodeAt(i) - 64);
+  }
+  return res - 1;
+}
+
+export function evaluateSheetGrid(
+  columns: TableColumn[],
+  items: LineItem[],
+  extraVars: Record<string, number> = {}
+): {
+  displayGrid: Record<string, Record<string, string | number>>;
+  numericGrid: Record<string, Record<string, number>>;
+  rowTotals: number[];
+  rawSubtotal: number;
+  rawTaxableSubtotal: number;
+} {
+  const numericGrid: Record<string, Record<string, number>> = {};
+  const displayGrid: Record<string, Record<string, string | number>> = {};
+  const visiting = new Set<string>();
+
+  const getNumericCell = (rowIdx: number, colIdx: number): number => {
+    const row = items[rowIdx];
+    const col = columns[colIdx];
+    if (!row || !col) return 0;
+
+    if (numericGrid[row.id]?.[col.id] !== undefined) {
+      return numericGrid[row.id][col.id];
+    }
+
+    const key = `${rowIdx}:${colIdx}`;
+    if (visiting.has(key)) return 0; // Prevent circular formula loops
+    visiting.add(key);
+
+    let val = 0;
+    if (col.isRowIndex) {
+      val = rowIdx + 1;
+    } else {
+      const raw = (row.cells?.[col.id] ?? "").trim();
+      if (raw.startsWith("=")) {
+        const evaluated = evalFormulaString(raw, getNumericCell, extraVars);
+        val = typeof evaluated === "number" && Number.isFinite(evaluated) ? evaluated : 0;
+      } else {
+        const stripped = raw.replace(/<[^>]*>/g, "").replace(/[$,]/g, "").trim();
+        const num = Number(stripped);
+        val = stripped !== "" && !Number.isNaN(num) ? num : 0;
+      }
+    }
+
+    visiting.delete(key);
+    if (!numericGrid[row.id]) numericGrid[row.id] = {};
+    numericGrid[row.id][col.id] = val;
+    return val;
+  };
+
+  items.forEach((row, rIdx) => {
+    displayGrid[row.id] = {};
+    columns.forEach((col, cIdx) => {
+      if (col.isRowIndex) {
+        displayGrid[row.id][col.id] = rIdx + 1;
+        getNumericCell(rIdx, cIdx);
+        return;
+      }
+      const raw = (row.cells?.[col.id] ?? "").trim();
+      if (raw.startsWith("=")) {
+        const res = evalFormulaString(raw, getNumericCell, extraVars);
+        displayGrid[row.id][col.id] = res;
+        if (!numericGrid[row.id]) numericGrid[row.id] = {};
+        numericGrid[row.id][col.id] = typeof res === "number" ? res : 0;
+      } else {
+        const numVal = getNumericCell(rIdx, cIdx);
+        const stripped = raw.replace(/<[^>]*>/g, "").replace(/[$,]/g, "").trim();
+        if (stripped !== "" && !Number.isNaN(Number(stripped))) {
+          displayGrid[row.id][col.id] = numVal;
+        } else {
+          displayGrid[row.id][col.id] = raw;
+        }
+      }
+    });
+  });
+
+  // Last column acts as the line total column (unless only 1 column exists)
+  const totalColIdx = Math.max(0, columns.length - 1);
+  const rowTotals = items.map((_, rIdx) => getNumericCell(rIdx, totalColIdx));
+  const rawSubtotal = rowTotals.reduce((acc, v) => acc + v, 0);
+  const rawTaxableSubtotal = items.reduce(
+    (acc, item, rIdx) => acc + (item.taxable ? rowTotals[rIdx] : 0),
+    0
+  );
+
+  return { displayGrid, numericGrid, rowTotals, rawSubtotal, rawTaxableSubtotal };
+}
+
+function evalFormulaString(
   formula: string,
-  vars: Record<string, number>
-): { amount: number; error: boolean } {
+  getCell: (r: number, c: number) => number,
+  extraVars: Record<string, number>
+): number | string {
   try {
     let expr = formula.trim();
     if (expr.startsWith("=")) expr = expr.slice(1);
-    if (!expr) return { amount: 0, error: false };
+    if (!expr) return 0;
 
-    const sortedKeys = Object.keys(vars).sort((a, b) => b.length - a.length);
+    // 1. Expand Ranges inside SUM / AVERAGE / MIN / MAX (e.g. SUM(E1:E5))
+    expr = expr.replace(
+      /\b(SUM|AVERAGE|AVG|MIN|MAX)\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)/gi,
+      (_, fn, c1Str, r1Str, c2Str, r2Str) => {
+        const c1 = letterToColIndex(c1Str);
+        const r1 = parseInt(r1Str, 10) - 1;
+        const c2 = letterToColIndex(c2Str);
+        const r2 = parseInt(r2Str, 10) - 1;
+        const vals: number[] = [];
+        for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++) {
+          for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++) {
+            vals.push(getCell(r, c));
+          }
+        }
+        if (vals.length === 0) return "0";
+        const upperFn = fn.toUpperCase();
+        if (upperFn === "SUM") return `(${vals.reduce((a, b) => a + b, 0)})`;
+        if (upperFn === "AVERAGE" || upperFn === "AVG")
+          return `(${vals.reduce((a, b) => a + b, 0) / vals.length})`;
+        if (upperFn === "MIN") return `(${Math.min(...vals)})`;
+        if (upperFn === "MAX") return `(${Math.max(...vals)})`;
+        return "0";
+      }
+    );
+
+    // 2. Replace ROUND(x, d)
+    expr = expr.replace(/\bROUND\(([^,]+),(\d+)\)/gi, (_, valExpr, dec) => {
+      return `(Math.round((${valExpr}) * Math.pow(10, ${dec})) / Math.pow(10, ${dec}))`;
+    });
+
+    // 3. Replace named variables (SUBTOTAL, TAX, TOTAL, ITEM1...)
+    const sortedKeys = Object.keys(extraVars).sort((a, b) => b.length - a.length);
     for (const key of sortedKeys) {
       const regex = new RegExp(`\\b${key}\\b`, "gi");
-      expr = expr.replace(regex, `(${vars[key]})`);
+      expr = expr.replace(regex, `(${extraVars[key]})`);
     }
 
-    if (!/^[0-9+\-*/().\s]+$/.test(expr)) {
-      return { amount: 0, error: true };
+    // 4. Replace A1-style cell coordinates (e.g., C1, D2, E10)
+    expr = expr.replace(/\b([A-Z]+)(\d+)\b/gi, (_, colLetters, rowNumStr) => {
+      const cIdx = letterToColIndex(colLetters);
+      const rIdx = parseInt(rowNumStr, 10) - 1;
+      return `(${getCell(rIdx, cIdx)})`;
+    });
+
+    // Security whitelist: numbers, math operators, parens, Math.round, Math.pow
+    const sanitized = expr.replace(/Math\.(round|pow)/g, "");
+    if (!/^[0-9+\-*/().\s]+$/.test(sanitized)) {
+      return "#ERR";
     }
 
     // eslint-disable-next-line no-new-func
-    const result = Function(`"use strict"; return (${expr});`)();
-    if (typeof result !== "number" || !Number.isFinite(result)) {
-      return { amount: 0, error: true };
-    }
-    return { amount: result, error: false };
+    const res = Function(`"use strict"; return (${expr});`)();
+    if (typeof res !== "number" || !Number.isFinite(res)) return "#ERR";
+    return res;
   } catch {
+    return "#ERR";
+  }
+}
+
+export function evaluateSpreadsheetFormula(
+  formula: string,
+  vars: Record<string, number>,
+  columns: TableColumn[] = [],
+  items: LineItem[] = []
+): { amount: number; error: boolean } {
+  const { displayGrid } = evaluateSheetGrid(columns, items, vars);
+  const getCell = (r: number, c: number) => {
+    const row = items[r];
+    const col = columns[c];
+    if (!row || !col) return 0;
+    const v = displayGrid[row.id]?.[col.id];
+    return typeof v === "number" ? v : 0;
+  };
+  const res = evalFormulaString(formula, getCell, vars);
+  if (typeof res !== "number" || !Number.isFinite(res)) {
     return { amount: 0, error: true };
   }
+  return { amount: res, error: false };
+}
+
+// Safely migrates legacy saved invoices to the dynamic cell grid format
+export function migrateInvoiceData(raw: Partial<InvoiceData>): InvoiceData {
+  const merged = { ...DEFAULT_DATA, ...raw };
+  const cols = merged.columns && merged.columns.length > 0 ? merged.columns : DEFAULT_COLUMNS;
+  const migratedItems = (merged.items || []).map((item: LineItem & { description?: string; qty?: number; rate?: number }, idx: number) => {
+    if (item.cells && typeof item.cells === "object") return item;
+    return {
+      id: item.id || crypto.randomUUID(),
+      taxable: item.taxable ?? true,
+      cells: {
+        col_sr: String(idx + 1),
+        col_desc: item.description || "",
+        col_qty: String(item.qty ?? 1),
+        col_rate: String(item.rate ?? 0),
+        col_total: `=C${idx + 1}*D${idx + 1}`,
+      },
+    };
+  });
+  return { ...merged, columns: cols, items: migratedItems };
 }
